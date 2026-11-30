@@ -24,10 +24,99 @@ namespace OneShot.Archipelago
 
         public static Random random = new Random();
 
+        // The game gates a few things on story flags instead of the inventory item.
+        // Those flags are set by the vanilla pickup events, so items that arrive
+        // through AP never set them.
+        //   45 "has gasmask" - checked by common event 17 "Cannot Breathe"; without it
+        //                      the player is pushed back out of the gas rooms.
+        //   46 "has gloves"  - checked by common event 1 "Use Item" for the acid puzzle.
+        // Only flags that do NOT hide/disable the vanilla pickup events (and therefore
+        // their location checks) belong here.
+        private static readonly Dictionary<int, int> ItemStoryFlags = new Dictionary<int, int>
+        {
+            { 47, 45 }, // gas mask -> "has gasmask"
+            { 48, 46 }, // rubber gloves -> "has gloves"
+        };
+
+        // Items the player has consumed/given away. The AP server resends every item on
+        // each login, so without this list an item that was removed by the game (e.g. the
+        // Lightbulb given to Maize) would be added back from AP on the next connection.
+        public static HashSet<int> ConsumedItems = new HashSet<int>();
+
+        public static void LoadConsumedItems(List<int>? items)
+        {
+            ConsumedItems = items != null ? new HashSet<int>(items) : new HashSet<int>();
+        }
+
+        public static void OnItemRemoved(int itemId)
+        {
+            if (!APSaveManager.IsAPModeActive) return;
+            if (!ConsumedItems.Add(itemId)) return;
+
+            Mod.Context.Logger.Log($"Archipelago: item {itemId} removed by the game -> won't re-apply from AP");
+            APSaveManager.RecordConsumedItem(itemId);
+        }
+
+        private static void SyncItemStoryFlags(OneshotWindow osWindow)
+        {
+            foreach (var entry in ItemStoryFlags)
+            {
+                int itemId = entry.Key;
+                int flagId = entry.Value;
+
+                if (!osWindow.menuMan.ItemMan.HasItem(itemId)) continue;
+                if (osWindow.flagMan.IsFlagSet(flagId)) continue;
+
+                Mod.Context.Logger.Log($"Archipelago: item {itemId} owned -> setting story flag {flagId}");
+                osWindow.flagMan.SetFlag(flagId);
+            }
+        }
+
+        /// <summary>
+        /// Kip's library card can arrive from AP before the library bot's "no card"
+        /// dialogue has set flag 62 ("card quest active"). Kip's card-giving event
+        /// requires 62 ON and 64 OFF, so without this the event is unreachable and
+        /// flags 64/70 (and the photo quest) never happen.
+        /// Enable 62 while the player owns the card and Kip has not given it yet (64).
+        /// </summary>
+        private static void SyncCardQuestFlag(OneshotWindow osWindow)
+        {
+            const int KipCard = 46;
+            const int CardQuestActive = 62;
+            const int KipGaveCard = 64;
+
+            if (!osWindow.menuMan.ItemMan.HasItem(KipCard)) return;
+            if (osWindow.flagMan.IsFlagSet(KipGaveCard)) return;
+            if (osWindow.flagMan.IsFlagSet(CardQuestActive)) return;
+
+            Mod.Context.Logger.Log("Archipelago: Kip's card owned -> enabling card quest (flag 62)");
+            osWindow.flagMan.SetFlag(CardQuestActive);
+        }
+
+        /// <summary>
+        /// Variable 1 ("g Item") is the item that is currently equipped/selected.
+        /// Several events set it right after adding an item, so when the add is blocked
+        /// by AP interception the event still equips an item the player does not own
+        /// (e.g. the crafted torch), which shows it in the equipped slot and lets the
+        /// "use item" checks pass. Clear it whenever the item is not in the inventory.
+        /// </summary>
+        public static void ClearUnownedEquippedItem(OneshotWindow osWindow)
+        {
+            int equipped = osWindow.varMan.GetVariable(1);
+            if (equipped <= 0) return;
+            if (osWindow.menuMan.ItemMan.HasItem(equipped)) return;
+
+            Mod.Context.Logger.Log($"Archipelago: clearing equipped item {equipped} (not owned)");
+            osWindow.varMan.SetVariable(1, 0);
+        }
+
         public static void Tick()
         {
                 try {
 //                        Mod.Context.Logger.Log("[AP DEBUG] Tick entered");
+                // Never leave the "an AP item is being applied" guard stuck from a
+                // previous pass: while it is set, every pickup skips its location check.
+                ArchipelagoClient.ReceivingAPItem = false;
 
         if (ArchipelagoClient.Session == null)
         {
@@ -44,13 +133,40 @@ namespace OneShot.Archipelago
             var osWindow = GetWindow();
             if (osWindow == null) return;
 
+            // Keep story flags in sync with AP-granted items (gas mask / gloves).
+            SyncItemStoryFlags(osWindow);
+
+            // Kip's card: make the card quest reachable when the card came from AP.
+            SyncCardQuestFlag(osWindow);
+
+            // Don't leave an intercepted (not owned) item in the equipped slot.
+            ClearUnownedEquippedItem(osWindow);
+
             // Give items
             while (PendingItems.TryDequeue(out int itemId))
             {
+                // The AP server resends every item on each login; don't put back an item
+                // the game has already consumed or given away (e.g. the Lightbulb).
+                if (ConsumedItems.Contains(itemId))
+                {
+                    Mod.Context.Logger.Log($"Archipelago: skipping item {itemId} (already consumed/given away)");
+                    continue;
+                }
+
+                // Existing saves made before removals were tracked: if the sun was already
+                // given to Maize (flag 12), the Lightbulb must not be granted again.
+                if (itemId == 1 && osWindow.flagMan.IsFlagSet(12))
+                {
+                    Mod.Context.Logger.Log("Archipelago: skipping Lightbulb (already given to Maize)");
+                    continue;
+                }
+
                 var ItemInterceptedBefore = LocationTracker.InterceptedItems?.Contains(itemId) ?? false;
                 if (!ItemInterceptedBefore) {
                 Mod.Context.Logger.Log($"Archipelago: Applying item ID {itemId}");
                 ArchipelagoClient.ReceivingAPItem = true;
+                try
+                {
                 if (itemId >= 1 && itemId <= 78 && itemId != 2)
                 {
                         if (itemId == 45) {
@@ -83,7 +199,14 @@ namespace OneShot.Archipelago
                 {
                         HandleBadgeItem(itemId, osWindow);
                 }
-                ArchipelagoClient.ReceivingAPItem = false;
+                }
+                finally
+                {
+                    // Must always be reset: if an item handler throws while this is true,
+                    // every later pickup would be treated as an AP grant and its location
+                    // check would be skipped (only the one Tick error is logged).
+                    ArchipelagoClient.ReceivingAPItem = false;
+                }
                 }
             }
 
@@ -192,7 +315,12 @@ private static void HandleWallpaperItem(int itemId, OneshotWindow osWindow)
 
     string gameId = MapItemId(itemId, WallpaperItemMap, "Wallpaper");
 
-    long locId = LocationTracker.WallpaperToLocation[gameId];
+    if (LocationTracker.WallpaperToLocation == null ||
+        !LocationTracker.WallpaperToLocation.TryGetValue(gameId, out long locId))
+    {
+        APClientWindow.AddMessage($"[Wallpaper] Warning: no location mapping for '{gameId}' (item {itemId})");
+        return;
+    }
 
     if (SentButUnreceived.Contains(locId)) {
         Game1.windowMan.UnlockMan.UnlockWallpaper(gameId);
@@ -215,7 +343,12 @@ private static void HandleThemeItem(int itemId, OneshotWindow osWindow)
 {
     string gameId = MapItemId(itemId, ThemeItemMap, "Theme");
 
-    long locId = LocationTracker.ThemeToLocation[gameId];
+    if (LocationTracker.ThemeToLocation == null ||
+        !LocationTracker.ThemeToLocation.TryGetValue(gameId, out long locId))
+    {
+        APClientWindow.AddMessage($"[Theme] Warning: no location mapping for '{gameId}' (item {itemId})");
+        return;
+    }
 
     if (SentButUnreceived.Contains(locId)) {
         Game1.windowMan.UnlockMan.UnlockTheme(gameId);
@@ -238,7 +371,12 @@ private static void HandleFriendItem(int itemId, OneshotWindow osWindow)
 {
     string gameId = MapItemId(itemId, ProfileItemMap, "Profile");
 
-    long locId = LocationTracker.ProfileToLocation[gameId];
+    if (LocationTracker.ProfileToLocation == null ||
+        !LocationTracker.ProfileToLocation.TryGetValue(gameId, out long locId))
+    {
+        APClientWindow.AddMessage($"[Profile] Warning: no location mapping for '{gameId}' (item {itemId})");
+        return;
+    }
 
     if (SentButUnreceived.Contains(locId)) {
 
@@ -274,7 +412,12 @@ private static void HandleBadgeItem(int itemId, OneshotWindow osWindow)
     if (BadgeItemMap.TryGetValue(itemId, out string? mappedId))
         badgeId = mappedId;
 
-    long locId = LocationTracker.BadgeToLocation[badgeId];
+    if (LocationTracker.BadgeToLocation == null ||
+        !LocationTracker.BadgeToLocation.TryGetValue(badgeId, out long locId))
+    {
+        APClientWindow.AddMessage($"[Badge] Warning: no location mapping for '{badgeId}' (item {itemId})");
+        return;
+    }
 
     if (SentButUnreceived.Contains(locId)) {
         Game1.windowMan.UnlockMan.UnlockAchievement(badgeId);

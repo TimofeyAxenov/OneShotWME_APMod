@@ -151,11 +151,11 @@ namespace OneShot.Archipelago.UI
             ArchipelagoClient.ResetItemTracking();
             LocationTracker.Reset();
             ArchipelagoClient.OwnedLogicalKeys.Clear();
-            APSaveManager.ActivateAPSave(info);
+            APSaveManager.ActivateAPSave(info, freshStart: true);
 
-            APClientWindow.Initialize();
-            APLocationWindow.Initialize();
-            APHintsWindow.Initialize();
+            // APClientWindow.Initialize();
+            // APLocationWindow.Initialize();
+            // APHintsWindow.Initialize();
             RegionWindow.Initialize();
 
             RefreshSaveList();

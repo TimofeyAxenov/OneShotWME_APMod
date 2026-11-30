@@ -52,5 +52,24 @@ namespace OneShot.Archipelago.Patches
 
             return true;
         }
+
+        [GamePatch(typeof(ItemManager), "RemoveItem", PatchType.Prefix, typeof(int))]
+        public static void RemoveItem_Prefix(int itemId)
+        {
+            if (!APSaveManager.IsAPModeActive)
+                return;
+
+            var osWindow = GameStateManager.GetWindow();
+            if (osWindow == null)
+                return;
+
+            // WML's ItemRemovedEvent also fires for removals of items the player does
+            // not own (events often clear items unconditionally). Only remember real
+            // removals, so AP does not skip an item the player never had.
+            if (!osWindow.menuMan.ItemMan.HasItem(itemId))
+                return;
+
+            GameStateManager.OnItemRemoved(itemId);
+        }
     }
 }

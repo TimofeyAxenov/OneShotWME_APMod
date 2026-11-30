@@ -28,6 +28,13 @@ namespace OneShot.Archipelago
             "save.dat", "p-settings.dat", "desktop.dat", "fs.dat"
         };
 
+        // Files that hold the playthrough itself. fs.dat is deliberately excluded:
+        // the live filesystem is already loaded in memory, so deleting it here would
+        // not reset it and could leave an empty desktop on the next launch.
+        private static readonly string[] ResettableFiles = {
+            "save.dat", "p-settings.dat", "desktop.dat"
+        };
+
         public static string? ActiveSaveKey { get; private set; }
         public static bool IsAPModeActive => ActiveSaveKey != null;
 
@@ -47,6 +54,10 @@ namespace OneShot.Archipelago
             public string? Password { get; set; }
             public string Seed { get; set; } = "";
             public DateTime LastPlayed { get; set; } = DateTime.Now;
+
+            // Item IDs the player has consumed/given away in this save. The AP server
+            // resends all items on every login, so these must not be applied again.
+            public List<int> ConsumedItems { get; set; } = new List<int>();
 
             public string GetDisplayName() => string.IsNullOrEmpty(DisplayName) ? slotName : DisplayName;
         }
@@ -74,7 +85,7 @@ namespace OneShot.Archipelago
         public static string MakeSaveKey(string seed, string slotName)
             => $"{seed}_{slotName}".Replace(" ", "_");
 
-        public static void ActivateAPSave(APSaveInfo info)
+        public static void ActivateAPSave(APSaveInfo info, bool freshStart = false)
         {
             string? prevKey = ActiveSaveKey;
 
@@ -96,7 +107,23 @@ namespace OneShot.Archipelago
 
             File.WriteAllText(ActiveKeyFilePath, info.Key);
 
-            RestoreAPFiles(info.Key);
+            if (freshStart)
+            {
+                // Start a brand new run: drop anything stored under this key and wipe
+                // the current playthrough instead of inheriting the vanilla save
+                // (which may already be at the end of the game / Solstice).
+                info.ConsumedItems.Clear();
+                DeleteStoredAPFiles(info.Key);
+                ResetGameData();
+                SaveIndex(saves);
+            }
+            else
+            {
+                RestoreAPFiles(info.Key);
+            }
+
+            GameStateManager.LoadConsumedItems(info.ConsumedItems);
+
             RestartEntireSystem();
         }
 
@@ -148,9 +175,11 @@ namespace OneShot.Archipelago
             if (string.IsNullOrEmpty(key)) return;
 
             var saves = GetAllSaves();
-            if (saves.Exists(s => s.Key == key))
+            var resumed = saves.Find(s => s.Key == key);
+            if (resumed != null)
             {
                 ActiveSaveKey = key;
+                GameStateManager.LoadConsumedItems(resumed.ConsumedItems);
                 Mod.Context.Logger.Log($"Archipelago: Resumed active session {key}");
             }
             else
@@ -160,18 +189,64 @@ namespace OneShot.Archipelago
             }
         }
 
+        /// <summary>
+        /// Remembers an item the game has removed (used up, combined or given away) so
+        /// the AP server resending it on the next login does not put it back.
+        /// </summary>
+        public static void RecordConsumedItem(int itemId)
+        {
+            if (ActiveSaveKey == null) return;
+
+            var saves = GetAllSaves();
+            var info = saves.Find(s => s.Key == ActiveSaveKey);
+            if (info == null) return;
+
+            if (info.ConsumedItems == null) info.ConsumedItems = new List<int>();
+            if (info.ConsumedItems.Contains(itemId)) return;
+
+            info.ConsumedItems.Add(itemId);
+            SaveIndex(saves);
+        }
+
         public static void DeleteSave(string key)
+        {
+            DeleteStoredAPFiles(key);
+
+            var saves = GetAllSaves();
+            saves.RemoveAll(s => s.Key == key);
+            SaveIndex(saves);
+            Mod.Context.Logger.Log($"Archipelago: Deleted save {key}");
+        }
+
+        /// <summary>
+        /// Removes every file stored for this AP save so it can no longer be restored.
+        /// </summary>
+        private static void DeleteStoredAPFiles(string key)
         {
             foreach (string fileName in VanillaFiles)
             {
                 string apFile = Path.Combine(APSaveFolder, $"{key}_{fileName}");
                 if (File.Exists(apFile)) File.Delete(apFile);
             }
+        }
 
-            var saves = GetAllSaves();
-            saves.RemoveAll(s => s.Key == key);
-            SaveIndex(saves);
-            Mod.Context.Logger.Log($"Archipelago: Deleted save {key}");
+        /// <summary>
+        /// Wipes the current playthrough: story save, permanent flags and desktop
+        /// unlocks. Permanent flags are what mark the game as "already beaten", which
+        /// is what makes the next run start on the Solstice route. A default
+        /// desktop.dat is written as well so the in-memory UnlockManager (badges,
+        /// wallpapers, themes, profiles) is reset by the following ReloadDesktop().
+        /// </summary>
+        public static void ResetGameData()
+        {
+            foreach (string fileName in ResettableFiles)
+            {
+                string path = Path.Combine(VanillaSaveFolder, fileName);
+                if (File.Exists(path)) File.Delete(path);
+            }
+
+            CreateDefaultDesktop(Path.Combine(VanillaSaveFolder, "desktop.dat"));
+            Mod.Context.Logger.Log("Archipelago: Playthrough data cleared (save, perma flags, desktop unlocks).");
         }
 
         private static void BackupVanillaFiles()

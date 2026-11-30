@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using OneShot.Archipelago.UI;
 using OneShotMG;
@@ -48,6 +49,20 @@ namespace OneShot.Archipelago
             ArchipelagoClient.SendLocationCheck(locationId);
             APClientWindow.AddMessage($"[Check] Sent location {locationId}");
             
+        }
+
+        /// <summary>
+        /// The Unlock* methods are patched by UnlockPatches; calling them again from
+        /// inside one of the On*Unlocked handlers re-enters the patch and recurses until
+        /// the stack overflows (the game closes). While ReceivingAPItem is set the
+        /// handlers return immediately, so the nested call reaches the real method.
+        /// </summary>
+        private static void UnlockWhileReceivingAPItem(Action unlock)
+        {
+            bool previous = ArchipelagoClient.ReceivingAPItem;
+            ArchipelagoClient.ReceivingAPItem = true;
+            try { unlock(); }
+            finally { ArchipelagoClient.ReceivingAPItem = previous; }
         }
 
         public static void OnFlagSet(int flagIndex)
@@ -140,7 +155,8 @@ namespace OneShot.Archipelago
                 if (ArchipelagoClient.IsLocationInSeed(locId)) {
                     SendCheck(locId);
                     if (GameStateManager.ReceivedButUnsent.Contains(locId)) {
-                        Game1.windowMan.UnlockMan.UnlockAchievement(achievementId);
+                        GameStateManager.ReceivedButUnsent.Remove(locId);
+                        UnlockWhileReceivingAPItem(() => Game1.windowMan.UnlockMan.UnlockAchievement(achievementId));
 
                     Game1.windowMan.SaveDesktopAndFileSystem();
 
@@ -172,7 +188,8 @@ namespace OneShot.Archipelago
                 {
                     SendCheck(locId);
                     if (GameStateManager.ReceivedButUnsent.Contains(locId)) {
-                        Game1.windowMan.UnlockMan.UnlockWallpaper(id);
+                        GameStateManager.ReceivedButUnsent.Remove(locId);
+                        UnlockWhileReceivingAPItem(() => Game1.windowMan.UnlockMan.UnlockWallpaper(id));
 
                     Game1.windowMan.FileSystem.CreateWallpaperFile(id);
 
@@ -199,7 +216,8 @@ namespace OneShot.Archipelago
                 if (ArchipelagoClient.IsLocationInSeed(locId)) {
                     SendCheck(locId);
                     if (GameStateManager.ReceivedButUnsent.Contains(locId)) {
-                        Game1.windowMan.UnlockMan.UnlockTheme(id);
+                        GameStateManager.ReceivedButUnsent.Remove(locId);
+                        UnlockWhileReceivingAPItem(() => Game1.windowMan.UnlockMan.UnlockTheme(id));
 
                         Game1.windowMan.FileSystem.CreateThemeFile(id);
 
@@ -227,7 +245,8 @@ namespace OneShot.Archipelago
                 {
                     SendCheck(locId);
                     if (GameStateManager.ReceivedButUnsent.Contains(locId)) {
-                        Game1.windowMan.UnlockMan.UnlockProfile(id);
+                        GameStateManager.ReceivedButUnsent.Remove(locId);
+                        UnlockWhileReceivingAPItem(() => Game1.windowMan.UnlockMan.UnlockProfile(id));
 
                         Game1.windowMan.SaveDesktopAndFileSystem();
 
@@ -253,7 +272,8 @@ namespace OneShot.Archipelago
                 {
                     SendCheck(locId);
                     if (GameStateManager.ReceivedButUnsent.Contains(locId)) {
-                        Game1.windowMan.UnlockMan.UnlockAchievement(id);
+                        GameStateManager.ReceivedButUnsent.Remove(locId);
+                        UnlockWhileReceivingAPItem(() => Game1.windowMan.UnlockMan.UnlockAchievement(id));
 
                     Game1.windowMan.SaveDesktopAndFileSystem();
 
