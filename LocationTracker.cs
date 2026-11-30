@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using OneShot.Archipelago.UI;
 using OneShotMG;
 using OneShotMG.src.TWM;
@@ -39,6 +40,25 @@ namespace OneShot.Archipelago
             new System.Collections.Generic.HashSet<long>();
 
         public static void Reset() => SentLocations.Clear();
+
+        // Items that can be re-obtained later in the story. Their location check must
+        // only fire at the original pickup spot, not on later re-pickups.
+        // Map IDs: lightbulb (1) is only a check in the starter-house basement
+        // (20, plus the IGNORE variant 6); Glen/Tower re-pickups are not checks.
+        private static readonly Dictionary<int, int[]> ItemPickupMaps = new Dictionary<int, int[]>
+        {
+            { 1, new[] { 20, 6 } }, // lightbulb
+        };
+
+        private static int GetCurrentMapId()
+        {
+            var osWindow = Game1.windowMan?.GetOneshotWindow();
+            if (osWindow?.tileMapMan == null) return -1;
+
+            var field = osWindow.tileMapMan.GetType().GetField("currentMapId",
+                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            return field != null ? (int)field.GetValue(osWindow.tileMapMan) : -1;
+        }
 
         private static void SendCheck(long locationId)
         {
@@ -129,6 +149,18 @@ namespace OneShot.Archipelago
             if (!ArchipelagoClient.Connected) return;
             if (!APSaveManager.IsAPModeActive) return;
             if (ArchipelagoClient.ReceivingAPItem) return;
+
+            // Re-pickups of the same item elsewhere in the story are not checks.
+            if (ItemPickupMaps.TryGetValue(gameItemId, out int[]? allowedMaps))
+            {
+                int mapId = GetCurrentMapId();
+                if (Array.IndexOf(allowedMaps, mapId) < 0)
+                {
+                    Mod.Context.Logger.Log($"Archipelago: ignoring item {gameItemId} pickup on map {mapId} (not its check location)");
+                    return;
+                }
+            }
+
             if (ItemPickupToLocation != null && ItemPickupToLocation.TryGetValue(gameItemId, out long locId))
                 SendCheck(locId);
         }
