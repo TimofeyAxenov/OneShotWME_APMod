@@ -498,6 +498,9 @@ private static void EnsureInitialized()
 
             // Refuge
             { 31, LOC_ID_BASE + 74 }, // Die
+            { 32, LOC_ID_BASE + 113 }, // Button (?)
+            { 33, LOC_ID_BASE + 114 }, // Magnetized Button (?)
+            { 34, LOC_ID_BASE + 115 }, // Taped Button
             { 36, LOC_ID_BASE + 52 }, // Magnets
             { 37, LOC_ID_BASE + 54 }, // Metal Can
             { 38, LOC_ID_BASE + 50 }, // Scissors
