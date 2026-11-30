@@ -170,11 +170,18 @@ namespace OneShot.Archipelago
 
         public static void OnTWMFileWritten(string fileName)
         {
-                EnsureInitialized();
+            EnsureInitialized();
+            if (!APSaveManager.IsAPModeActive) return;
+            // A file written while an AP item is being applied is the item grant
+            // itself (HandleFileItem), not the player finding the location.
+            if (ArchipelagoClient.ReceivingAPItem) return;
             if (!ArchipelagoClient.Connected) return;
-           if (TWMFileToLocation != null && TWMFileToLocation.TryGetValue(fileName, out long locId))
-                 SendCheck(locId);
-          }
+            if (TWMFileToLocation != null && TWMFileToLocation.TryGetValue(fileName, out long locId))
+            {
+                if (!ArchipelagoClient.IsLocationInSeed(locId)) return;
+                SendCheck(locId);
+            }
+        }
 
         public static bool OnWallpaperUnlocked(string id)
         {
