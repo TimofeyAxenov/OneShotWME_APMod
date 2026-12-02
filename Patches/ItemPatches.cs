@@ -21,6 +21,15 @@ namespace OneShot.Archipelago.Patches
             if (osWindow == null)
                 return true;
 
+            // Items the game deliberately takes back and later hands out again (lenses):
+            // allow the re-pickup once the item was actually consumed.
+            if (GameStateManager.RePickableItems.Contains(itemId) &&
+                GameStateManager.ConsumedItems.Contains(itemId))
+            {
+                Mod.Context.Logger.Log($"Archipelago: allowing re-pickup of consumed item {itemId}");
+                return true;
+            }
+
             var mapIdField = osWindow.tileMapMan.GetType().GetField("currentMapId",
                         System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
 

@@ -43,6 +43,14 @@ namespace OneShot.Archipelago
         // Lightbulb given to Maize) would be added back from AP on the next connection.
         public static HashSet<int> ConsumedItems = new HashSet<int>();
 
+        // Items the game deliberately takes away and later offers again (e.g. the four
+        // Photo center lenses). Once consumed these may be re-picked in-game and may
+        // be re-applied from AP, so they are exempt from the consumed-items skip.
+        public static readonly HashSet<int> RePickableItems = new HashSet<int>
+        {
+            40, 41, 42, 43, // concave, convex, thin, thick lenses
+        };
+
         public static void LoadConsumedItems(List<int>? items)
         {
             ConsumedItems = items != null ? new HashSet<int>(items) : new HashSet<int>();
@@ -147,7 +155,8 @@ namespace OneShot.Archipelago
             {
                 // The AP server resends every item on each login; don't put back an item
                 // the game has already consumed or given away (e.g. the Lightbulb).
-                if (ConsumedItems.Contains(itemId))
+                // Re-pickable items (lenses) are exempt: the game hands them out again.
+                if (ConsumedItems.Contains(itemId) && !RePickableItems.Contains(itemId))
                 {
                     Mod.Context.Logger.Log($"Archipelago: skipping item {itemId} (already consumed/given away)");
                     continue;

@@ -50,7 +50,7 @@ namespace OneShot.Archipelago
             { 1, new[] { 20, 6 } }, // lightbulb
         };
 
-        private static int GetCurrentMapId()
+        public static int GetCurrentMapId()
         {
             var osWindow = Game1.windowMan?.GetOneshotWindow();
             if (osWindow?.tileMapMan == null) return -1;
@@ -372,7 +372,8 @@ private static void EnsureInitialized()
             { 436, LOC_ID_BASE + 407 }, { 438, LOC_ID_BASE + 409 }, { 439, LOC_ID_BASE + 411 },
             { 440, LOC_ID_BASE + 412 }, { 441, LOC_ID_BASE + 412 }, { 442, LOC_ID_BASE + 412 },
             { 443, LOC_ID_BASE + 412 }, { 444, LOC_ID_BASE + 412 }, { 445, LOC_ID_BASE + 412 },
-            { 434, LOC_ID_BASE + 413 },
+            { 434, LOC_ID_BASE + 413 }, // prof: ling
+            { 437, LOC_ID_BASE + 414 }, // prof: lamplighter
             // Themes (read-only proxies)
             { 461, LOC_ID_BASE + 500 }, { 462, LOC_ID_BASE + 501 }, { 463, LOC_ID_BASE + 502 },
             { 464, LOC_ID_BASE + 503 }, { 465, LOC_ID_BASE + 504 }, { 466, LOC_ID_BASE + 505 },
@@ -441,6 +442,8 @@ private static void EnsureInitialized()
             { "george4",     LOC_ID_BASE + 412 },
             { "george5",     LOC_ID_BASE + 412 },
             { "george6",     LOC_ID_BASE + 412 },
+            { "ling",        LOC_ID_BASE + 413 },
+            { "lamplighter", LOC_ID_BASE + 414 },
         };
     BadgeToLocation = new Dictionary<string, long> {
             { "CHAOTIC_EVIL",      LOC_ID_BASE + 600 },
