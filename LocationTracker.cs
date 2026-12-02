@@ -526,6 +526,7 @@ private static void EnsureInitialized()
             { 70, LOC_ID_BASE + 71 }, // Photo of Niko (9)
             { 56, LOC_ID_BASE + 73 }, // Water Pill
             { 55, LOC_ID_BASE + 51 }, // Dirt
+            { 51, LOC_ID_BASE + 116 }, // Niko's Library Card
 
             // Tower, Solstice
 //            { 75, LOC_ID_BASE + 80 }, // Memory Disk
