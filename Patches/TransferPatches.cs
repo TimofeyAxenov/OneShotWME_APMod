@@ -9,6 +9,7 @@ using OneShotMG.src.Entities;
 using OneShot.Archipelago.UI;
 using OneShotMG.src.Map;
 using OneShotMG.src.TWM;
+using WorldMachineLoader.API.Core;
 
 namespace OneShot.Archipelago.Patches
 {
@@ -48,7 +49,6 @@ namespace OneShot.Archipelago.Patches
         }
     }
 
-    [HarmonyPatch(typeof(TileMapManager), "StartEvent")]
     public static class RowbotPatches
     {
         // EventCommandCode enum values (all public int fields on EventCommand)
@@ -61,7 +61,7 @@ namespace OneShot.Archipelago.Patches
         // Cache the pristine page list so rebuilds stay idempotent.
         private static EventCommand[]? _originalList;
 
-        [HarmonyPrefix]
+        [GamePatch(typeof(TileMapManager), "StartEvent", PatchType.Prefix, typeof(Entity), typeof(bool))]
         public static bool Prefix(Entity triggeringEntity)
         {
             if (!APSaveManager.IsAPModeActive)

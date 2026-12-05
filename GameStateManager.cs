@@ -102,6 +102,28 @@ namespace OneShot.Archipelago
         }
 
         /// <summary>
+        /// Silver's chess play is normally unlocked by her amber event (flag 177).
+        /// If the Amber arrived from AP first, her event takes the "you already have it"
+        /// branch and never sets 177, so the chess is skipped. Enable 177 once the rowbot
+        /// has been cleaned and the chess has not been played yet (flag 361).
+        /// </summary>
+        private static void SyncAmberChessFlag(OneshotWindow osWindow)
+        {
+            const int Amber = 23;
+            const int RowbotCleaned = 48;
+            const int ChessTime = 177;
+            const int ChessDone = 361;
+
+            if (!osWindow.menuMan.ItemMan.HasItem(Amber)) return;
+            if (!osWindow.flagMan.IsFlagSet(RowbotCleaned)) return;
+            if (osWindow.flagMan.IsFlagSet(ChessTime)) return;
+            if (osWindow.flagMan.IsFlagSet(ChessDone)) return;
+
+            Mod.Context.Logger.Log("Archipelago: Amber owned -> enabling Silver's chess (flag 177)");
+            osWindow.flagMan.SetFlag(ChessTime);
+        }
+
+        /// <summary>
         /// Variable 1 ("g Item") is the item that is currently equipped/selected.
         /// Several events set it right after adding an item, so when the add is blocked
         /// by AP interception the event still equips an item the player does not own
@@ -146,6 +168,9 @@ namespace OneShot.Archipelago
 
             // Kip's card: make the card quest reachable when the card came from AP.
             SyncCardQuestFlag(osWindow);
+
+            // Silver's chess: make it reachable when the Amber came from AP.
+            SyncAmberChessFlag(osWindow);
 
             // Don't leave an intercepted (not owned) item in the equipped slot.
             ClearUnownedEquippedItem(osWindow);
