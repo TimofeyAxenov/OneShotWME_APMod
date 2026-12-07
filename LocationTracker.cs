@@ -165,6 +165,32 @@ namespace OneShot.Archipelago
                 SendCheck(locId);
         }
 
+        /// <summary>
+        /// One-time repair for saves made before Medicated Water (57) was added to
+        /// ItemPickupToLocation. Combining Tube of Water (27) + Water Pill (56) does add
+        /// the item, but the old build never mapped item 57 to a location, so the
+        /// "Medicated Water" check was lost. Both ingredients are only consumed together
+        /// by that combination, so their consumed state identifies such a save.
+        /// </summary>
+        public static void RecoverMedicatedWaterCheck()
+        {
+            const int TubeOfWater = 27;
+            const int WaterPill = 56;
+            const long MedicatedWaterLocation = LOC_ID_BASE + 118;
+
+            if (!APSaveManager.IsAPModeActive) return;
+            if (!ArchipelagoClient.Connected) return;
+            if (APSaveManager.HasRecoveredCheck(MedicatedWaterLocation)) return;
+            if (!ArchipelagoClient.IsLocationInSeed(MedicatedWaterLocation)) return;
+
+            if (!GameStateManager.ConsumedItems.Contains(TubeOfWater)) return;
+            if (!GameStateManager.ConsumedItems.Contains(WaterPill)) return;
+
+            Mod.Context.Logger.Log("Archipelago: repairing lost Medicated Water location check");
+            SendCheck(MedicatedWaterLocation);
+            APSaveManager.MarkRecoveredCheck(MedicatedWaterLocation);
+        }
+
         public static void OnScript(string script)
         {
                 EnsureInitialized();
@@ -525,6 +551,7 @@ private static void EnsureInitialized()
             { 69, LOC_ID_BASE + 70 }, // Photo of Niko (8)
             { 70, LOC_ID_BASE + 71 }, // Photo of Niko (9)
             { 56, LOC_ID_BASE + 73 }, // Water Pill
+            { 57, LOC_ID_BASE + 118 }, // Medicated Water (combined: Tube of Water + Water Pill)
             { 55, LOC_ID_BASE + 51 }, // Dirt
             { 51, LOC_ID_BASE + 116 }, // Niko's Library Card
 

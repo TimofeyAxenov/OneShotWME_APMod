@@ -55,11 +55,11 @@ namespace OneShot.Archipelago.Patches
         private const int CodeShowText = 101;        // 0x65  ShowText
         private const int CodeExit     = 115;        // 0x73  ExitEventProcessing
 
-        // The marker dialogue where we truncate the departure.
+        // The marker dialogue after which we cut the departure short.
         private const string CutMarker = "SETTING COURSE";
 
-        // Cache the pristine page list so rebuilds stay idempotent.
-        private static EventCommand[]? _originalList;
+        // First line we insert; also used to detect an already-rewritten page.
+        private const string ReplacementStart = "@rowbot WAIT. THE LAKE'S WATER IS UNSTABLE. WE CANNOT DEPART.";
 
         [GamePatch(typeof(TileMapManager), "StartEvent", PatchType.Prefix, typeof(Entity), typeof(bool))]
         public static bool Prefix(Entity triggeringEntity)
@@ -73,10 +73,11 @@ namespace OneShot.Archipelago.Patches
             if (GetCurrentMapId(osWindow) != 19)   // Docks
                 return true;
 
-            var list = triggeringEntity?.list;
-            if (list == null || list.Length == 0)
-                return true;
             if (triggeringEntity == null)
+                return true;
+
+            var list = triggeringEntity.list;
+            if (list == null || list.Length == 0)
                 return true;
 
             // Only run for the rowbot's scripted page (contains our marker).
@@ -84,26 +85,30 @@ namespace OneShot.Archipelago.Patches
             if (cutIndex < 0)
                 return true;
 
-            // Already rewritten (exit command inserted on a previous interaction).
-            if (list.Any(c => c.code == CodeExit))
+            // Already rewritten (replacement inserted on a previous interaction).
+            if (HasReplacement(list))
                 return true;
 
-            // First time: snapshot the original for clean rebuilds.
-            if (_originalList == null)
-                _originalList = (EventCommand[])list.Clone();
-
-            // Build: [0 .. SETTING COURSE] + replacement lines + Exit
-            var baseCommands = _originalList.Take(cutIndex + 1).ToArray();
+            // Keep the marker's own indentation so the branch structure stays intact.
+            int indent = list[cutIndex].indent;
 
             var replacement = new[]
             {
-                NewText("@rowbot WAIT. THE LAKE'S WATER IS UNSTABLE. WE CANNOT DEPART."),
-                NewText("@niko_speak Um... How am I going to get to the Tower then?"),
-                NewText("@rowbot PERHAPS OUR GOD COULD FIND A DIFFERENT WAY?"),
-                NewExit(),
+                NewText(ReplacementStart, indent),
+                NewText("@niko_speak Um... How am I going to get to the Tower then?", indent),
+                NewText("@rowbot PERHAPS OUR GOD COULD FIND A DIFFERENT WAY?", indent),
+                NewExit(indent),
             };
 
-            var rebuilt = baseCommands.Concat(replacement).ToArray();
+            // Insert the replacement instead of truncating the page. Everything after
+            // the marker must stay in the list: the Else/BranchEnd commands closing the
+            // enclosing conditionals live there, and EventRunner.conditionalBranchNavigation
+            // has no bounds check, so removing them crashes the game with
+            // IndexOutOfRangeException as soon as one of those conditions is false.
+            var rebuilt = list.Take(cutIndex + 1)
+                              .Concat(replacement)
+                              .Concat(list.Skip(cutIndex + 1))
+                              .ToArray();
 
             SetEntityList(triggeringEntity, rebuilt);
 
@@ -128,22 +133,37 @@ namespace OneShot.Archipelago.Patches
             return -1;
         }
 
-        private static EventCommand NewText(string text)
+        private static bool HasReplacement(EventCommand[] list)
+        {
+            for (int i = 0; i < list.Length; i++)
+            {
+                if (list[i].code == CodeShowText &&
+                    list[i].parameters != null &&
+                    list[i].parameters.Length > 0 &&
+                    list[i].parameters[0] == ReplacementStart)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static EventCommand NewText(string text, int indent)
         {
             return new EventCommand
             {
                 code = CodeShowText,
-                indent = 3,
+                indent = indent,
                 parameters = new[] { text },
             };
         }
 
-        private static EventCommand NewExit()
+        private static EventCommand NewExit(int indent)
         {
             return new EventCommand
             {
                 code = CodeExit,
-                indent = 3,
+                indent = indent,
                 parameters = new string[0],
             };
         }

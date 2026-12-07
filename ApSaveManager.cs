@@ -59,6 +59,10 @@ namespace OneShot.Archipelago
             // resends all items on every login, so these must not be applied again.
             public List<int> ConsumedItems { get; set; } = new List<int>();
 
+            // Locations repaired by one-time fixes (checks that older mod builds lost).
+            // Kept per save so a repair is not re-sent on every session.
+            public List<long> RecoveredChecks { get; set; } = new List<long>();
+
             public string GetDisplayName() => string.IsNullOrEmpty(DisplayName) ? slotName : DisplayName;
         }
 
@@ -205,6 +209,30 @@ namespace OneShot.Archipelago
             if (info.ConsumedItems.Contains(itemId)) return;
 
             info.ConsumedItems.Add(itemId);
+            SaveIndex(saves);
+        }
+
+        public static bool HasRecoveredCheck(long locationId)
+        {
+            if (ActiveSaveKey == null) return false;
+
+            var saves = GetAllSaves();
+            var info = saves.Find(s => s.Key == ActiveSaveKey);
+            return info?.RecoveredChecks != null && info.RecoveredChecks.Contains(locationId);
+        }
+
+        public static void MarkRecoveredCheck(long locationId)
+        {
+            if (ActiveSaveKey == null) return;
+
+            var saves = GetAllSaves();
+            var info = saves.Find(s => s.Key == ActiveSaveKey);
+            if (info == null) return;
+
+            if (info.RecoveredChecks == null) info.RecoveredChecks = new List<long>();
+            if (info.RecoveredChecks.Contains(locationId)) return;
+
+            info.RecoveredChecks.Add(locationId);
             SaveIndex(saves);
         }
 
