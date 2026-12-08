@@ -275,5 +275,31 @@ public static bool IsLocationInSeed(long locationId)
             Session = null;
             SlotData = null;
         }
+
+        public static bool IncludeCrafts()
+        {
+            var data = ArchipelagoClient.SlotData;
+            if (data == null) return false;
+            if (!data.TryGetValue("include_crafts", out object? value) || value == null)
+                return false;
+
+            try
+            {
+                if (value is bool b) return b;
+                if (value is int i) return i != 0;
+                if (value is long l) return l != 0;
+                if (value is JValue jv)
+                {
+                    if (jv.Type == JTokenType.Boolean) return (bool)jv.Value!;
+                    if (jv.Type == JTokenType.Integer) return Convert.ToInt64(jv.Value) != 0;
+                    return Convert.ToBoolean(jv.Value);
+                }
+                return Convert.ToInt64(value) != 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
     }
 }

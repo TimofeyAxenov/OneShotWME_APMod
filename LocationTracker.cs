@@ -142,6 +142,7 @@ namespace OneShot.Archipelago
         // Maps game item ID → AP location ID for base item pickup locations
         // These match the location names and IDs in Locations.py
         public static Dictionary<int, long>? ItemPickupToLocation = null;
+        public static Dictionary<int, long>? ItemCraftToLocation = null;
 
         public static void OnItemAdded(int gameItemId)
         {
@@ -161,34 +162,10 @@ namespace OneShot.Archipelago
                 }
             }
 
-            if (ItemPickupToLocation != null && ItemPickupToLocation.TryGetValue(gameItemId, out long locId))
-                SendCheck(locId);
-        }
-
-        /// <summary>
-        /// One-time repair for saves made before Medicated Water (57) was added to
-        /// ItemPickupToLocation. Combining Tube of Water (27) + Water Pill (56) does add
-        /// the item, but the old build never mapped item 57 to a location, so the
-        /// "Medicated Water" check was lost. Both ingredients are only consumed together
-        /// by that combination, so their consumed state identifies such a save.
-        /// </summary>
-        public static void RecoverMedicatedWaterCheck()
-        {
-            const int TubeOfWater = 27;
-            const int WaterPill = 56;
-            const long MedicatedWaterLocation = LOC_ID_BASE + 118;
-
-            if (!APSaveManager.IsAPModeActive) return;
-            if (!ArchipelagoClient.Connected) return;
-            if (APSaveManager.HasRecoveredCheck(MedicatedWaterLocation)) return;
-            if (!ArchipelagoClient.IsLocationInSeed(MedicatedWaterLocation)) return;
-
-            if (!GameStateManager.ConsumedItems.Contains(TubeOfWater)) return;
-            if (!GameStateManager.ConsumedItems.Contains(WaterPill)) return;
-
-            Mod.Context.Logger.Log("Archipelago: repairing lost Medicated Water location check");
-            SendCheck(MedicatedWaterLocation);
-            APSaveManager.MarkRecoveredCheck(MedicatedWaterLocation);
+            if (ItemPickupToLocation != null && ItemPickupToLocation.TryGetValue(gameItemId, out long pickupLocId))
+                SendCheck(pickupLocId);
+            if (ArchipelagoClient.IncludeCrafts() && ItemCraftToLocation != null && ItemPickupToLocation.TryGetValue(gameItemId, out long craftLocId))
+                SendCheck(craftLocId);
         }
 
         public static void OnScript(string script)
@@ -485,6 +462,32 @@ private static void EnsureInitialized()
         };
     TWMFileToLocation = new Dictionary<string, long> {
         };
+    ItemCraftToLocation = new Dictionary<int, long> {
+        // Starter House
+        { 5, LOC_ID_BASE + 100 }, // Wet Branch
+        { 6, LOC_ID_BASE + 101 }, // Torch
+        { 11, LOC_ID_BASE + 102 }, // Empty Bottle
+        
+        // Barrens
+        { 13, LOC_ID_BASE + 110 }, // Empty Battery
+        { 14, LOC_ID_BASE + 111 }, // Charged Battery
+        { 15, LOC_ID_BASE + 106 }, // Bottle of Smoke
+        { 16, LOC_ID_BASE + 107 }, // Bottle of Acid
+        { 17, LOC_ID_BASE + 108 }, // Wet sponge
+        { 18, LOC_ID_BASE + 103 }, // Crowbar
+        { 22, LOC_ID_BASE + 105 }, // Filled Syringe
+        { 10, LOC_ID_BASE + 109 }, // Lens
+        
+        // Glen
+        { 30, LOC_ID_BASE + 112 }, // Feather Pen
+        
+        // Refuge
+        { 32, LOC_ID_BASE + 113 }, // Button (?)
+        { 33, LOC_ID_BASE + 114 }, // Magnetized Button (?)
+        { 34, LOC_ID_BASE + 115 }, // Taped Button
+        { 57, LOC_ID_BASE + 118 }, // Medicated Water
+        { 51, LOC_ID_BASE + 116 }, // Niko's Library Card
+        };
     ItemPickupToLocation = new Dictionary<int, long> {
             // Starter House
             { 2, LOC_ID_BASE + 5 }, // PC Room Floor (remote)
@@ -492,9 +495,6 @@ private static void EnsureInitialized()
             { 7,  LOC_ID_BASE + 3  },  // Floorboards (basement key)
             { 3, LOC_ID_BASE + 2  },  // Fridge (bottle of alcohol)
             { 1,  LOC_ID_BASE + 4  },  // Basement (lightbulb)
-            { 5, LOC_ID_BASE + 100 }, // Wet Branch
-            { 6, LOC_ID_BASE + 101 }, // Torch
-            { 11, LOC_ID_BASE + 102 }, // Empty Bottle
 
             // Barrens
             { 8,  LOC_ID_BASE + 13 },  // Mines (Camera)
@@ -507,14 +507,6 @@ private static void EnsureInitialized()
             { 24, LOC_ID_BASE + 14 },  // Journal
             { 47, LOC_ID_BASE + 15 },  // Gas Mask
             { 48, LOC_ID_BASE + 16 },  // Rubber Gloves
-            { 13, LOC_ID_BASE + 110 }, // Empty Battery
-            { 14, LOC_ID_BASE + 111 }, // Charged Battery
-            { 15, LOC_ID_BASE + 106 }, // Bottle of Smoke
-            { 16, LOC_ID_BASE + 107 }, // Bottle of Acid
-            { 17, LOC_ID_BASE + 108 }, // Wet sponge
-            { 18, LOC_ID_BASE + 103 }, // Crowbar
-            { 22, LOC_ID_BASE + 105 }, // Filled Syringe
-            { 10, LOC_ID_BASE + 109 }, // Lens
 
             // Glen
             { 25, LOC_ID_BASE + 35 },  // Feather
@@ -523,13 +515,9 @@ private static void EnsureInitialized()
             { 28, LOC_ID_BASE + 30 },  // Seed
             { 50, LOC_ID_BASE + 33 },  // Novelty T-Shirt
             { 29, LOC_ID_BASE + 31 },  // Wool
-            { 30, LOC_ID_BASE + 112 }, // Feather Pen
 
             // Refuge
             { 31, LOC_ID_BASE + 74 }, // Die
-            { 32, LOC_ID_BASE + 113 }, // Button (?)
-            { 33, LOC_ID_BASE + 114 }, // Magnetized Button (?)
-            { 34, LOC_ID_BASE + 115 }, // Taped Button
             { 36, LOC_ID_BASE + 52 }, // Magnets
             { 37, LOC_ID_BASE + 54 }, // Metal Can
             { 38, LOC_ID_BASE + 50 }, // Scissors
@@ -551,9 +539,7 @@ private static void EnsureInitialized()
             { 69, LOC_ID_BASE + 70 }, // Photo of Niko (8)
             { 70, LOC_ID_BASE + 71 }, // Photo of Niko (9)
             { 56, LOC_ID_BASE + 73 }, // Water Pill
-            { 57, LOC_ID_BASE + 118 }, // Medicated Water (combined: Tube of Water + Water Pill)
             { 55, LOC_ID_BASE + 51 }, // Dirt
-            { 51, LOC_ID_BASE + 116 }, // Niko's Library Card
 
             // Tower, Solstice
 //            { 75, LOC_ID_BASE + 80 }, // Memory Disk

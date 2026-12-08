@@ -153,9 +153,6 @@ namespace OneShot.Archipelago
             // Don't leave an intercepted (not owned) item in the equipped slot.
             ClearUnownedEquippedItem(osWindow);
 
-            // Repair location checks lost by older builds (one-time, per save).
-            LocationTracker.RecoverMedicatedWaterCheck();
-
             // Give items
             while (PendingItems.TryDequeue(out int itemId))
             {
