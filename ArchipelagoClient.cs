@@ -8,6 +8,7 @@ using OneShot.Archipelago.UI;
 using Newtonsoft.Json.Linq;
 using System;
 using System.Collections.Generic;
+using Archipelago.MultiClient.Net.MessageLog.Messages;
 
 namespace OneShot.Archipelago
 {
@@ -15,9 +16,12 @@ namespace OneShot.Archipelago
     {
         public static ArchipelagoSession? Session { get; private set; }
         public static bool Connected => Session?.Socket.Connected ?? false;
+
         public static Dictionary<string, object>? SlotData { get; private set; }
+
         // Track which logical key items (IDs 700‑704) the player currently owns.
-        public static readonly System.Collections.Generic.HashSet<int> OwnedLogicalKeys = new System.Collections.Generic.HashSet<int>();
+        public static readonly System.Collections.Generic.HashSet<int> OwnedLogicalKeys =
+            new System.Collections.Generic.HashSet<int>();
 
         // Tracks how many items we've already applied so we don't re-apply on reconnect
         private static int _appliedItemCount = 0;
@@ -30,20 +34,20 @@ namespace OneShot.Archipelago
         public static bool ReceivingAPItem = false;
 
         public static bool IsLocationChecked(long locationId)
-{
-    return CheckedLocations.Contains(locationId);
-}
+        {
+            return CheckedLocations.Contains(locationId);
+        }
 
 
         public static void MarkLocationChecked(long locationId)
-{
-    CheckedLocations.Add(locationId);
-}
+        {
+            CheckedLocations.Add(locationId);
+        }
 
-public static bool IsLocationInSeed(long locationId)
-{
-    return Session?.Locations.AllLocations.Contains(locationId) ?? false;
-}
+        public static bool IsLocationInSeed(long locationId)
+        {
+            return Session?.Locations.AllLocations.Contains(locationId) ?? false;
+        }
 
         public static bool Connect(string host, int port, string slotName, string? password = null)
         {
@@ -66,14 +70,16 @@ public static bool IsLocationInSeed(long locationId)
                     SlotData = success.SlotData;
                     object optionsObj;
                     if (SlotData != null && SlotData.TryGetValue("options", out optionsObj)
-                        && optionsObj is JObject optionsJson)
+                                         && optionsObj is JObject optionsJson)
                     {
                         foreach (var kvp in optionsJson)
                             SlotData[kvp.Key] = kvp.Value!;
                     }
+
                     object goalVal;
                     string goalStr = SlotData != null && SlotData.TryGetValue("Goal", out goalVal)
-                        ? goalVal.ToString() : "unknown";
+                        ? goalVal.ToString()
+                        : "unknown";
                     Mod.Context.Logger.Log($"Archipelago: Connected as {slotName}! Goal = {goalStr}");
                     APClientWindow.AddMessage($"Connected as {slotName}!");
                     return true;
@@ -119,6 +125,15 @@ public static bool IsLocationInSeed(long locationId)
 //                _appliedItemCount++;
 //                return;
 //            }
+
+            if (item.Player.Equals(Session?.Players.ActivePlayer))
+            {
+                GameStateManager.EnqueueToast("", $"Got\n{item.ItemDisplayName}");
+            }
+            else
+            {
+                GameStateManager.EnqueueToast("", $"{item.ItemDisplayName}\nsent to you by\n{item.Player.Alias}");
+            }
 
             // Logical keys (700-704) — no game action, just notify and track ownership
             if (gameItemId >= 700 && gameItemId <= 704)
@@ -209,6 +224,18 @@ public static bool IsLocationInSeed(long locationId)
 
         private static void OnMessageReceived(APMessageLog message)
         {
+            switch (message)
+            {
+                case ItemSendLogMessage
+                {
+                    IsReceiverTheActivePlayer: false,
+                    IsSenderTheActivePlayer: true
+                } sendLogMessage:
+                {
+                    GameStateManager.EnqueueToast("", $"{sendLogMessage.Item.ItemDisplayName}\nwas sent to\n{sendLogMessage.Receiver.Alias}");
+                    break;
+                }
+            }
             GameStateManager.PendingChat.Enqueue(message.ToString());
         }
 
@@ -246,6 +273,7 @@ public static bool IsLocationInSeed(long locationId)
                               ?? $"Location {locId}";
                 result.Add(name);
             }
+
             result.Sort();
             return result;
         }
@@ -272,6 +300,7 @@ public static bool IsLocationInSeed(long locationId)
                 Session.Locations.CheckedLocationsUpdated -= OnCheckedLocationsUpdated;
                 if (Connected) Session.Socket.DisconnectAsync();
             }
+
             Session = null;
             SlotData = null;
         }
@@ -294,6 +323,7 @@ public static bool IsLocationInSeed(long locationId)
                     if (jv.Type == JTokenType.Integer) return Convert.ToInt64(jv.Value) != 0;
                     return Convert.ToBoolean(jv.Value);
                 }
+
                 return Convert.ToInt64(value) != 0;
             }
             catch

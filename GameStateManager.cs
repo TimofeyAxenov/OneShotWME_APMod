@@ -21,6 +21,7 @@ namespace OneShot.Archipelago
         public static List<int> PhotoIds = new List<int> {61, 62, 63, 64, 65, 67, 68, 69, 70};
 
         public static OneshotWindow? GetWindow() => Game1.windowMan?.GetOneshotWindow();
+        public static ToastManager? GetToastManager() => Game1.windowMan?.ToastMan;
 
         public static Random random = new Random();
 
@@ -504,6 +505,15 @@ private static void HandleBadgeItem(int itemId, OneshotWindow osWindow)
                     osWindow.ExitGame();
                     break;
             }
+        }
+    
+        public static void EnqueueToast(string icon, string message)
+        {
+            Mod.EnqueueCallback(() =>
+            {
+                GameStateManager.GetToastManager()
+                    ?.AddToast(icon, message);
+            });
         }
     }
 }
