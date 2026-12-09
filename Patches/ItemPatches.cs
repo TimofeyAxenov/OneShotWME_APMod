@@ -51,6 +51,14 @@ namespace OneShot.Archipelago.Patches
             // ItemAddedEvent when AddItem completes.
             if (itemId == 2)
                 return true;
+            
+            if (ArchipelagoClient.IncludeCrafts() &&
+                LocationTracker.ItemCraftToLocation != null &&
+                LocationTracker.ItemCraftToLocation.ContainsKey(itemId))
+            {
+                Mod.Context.Logger.Log($"Archipelago: Blocked crafted item {itemId} from being added to inventory (AP mode)");
+                return false;
+            }
 
             if (LocationTracker.ItemPickupToLocation != null &&
                 LocationTracker.ItemPickupToLocation.ContainsKey(itemId))

@@ -164,7 +164,7 @@ namespace OneShot.Archipelago
 
             if (ItemPickupToLocation != null && ItemPickupToLocation.TryGetValue(gameItemId, out long pickupLocId))
                 SendCheck(pickupLocId);
-            if (ArchipelagoClient.IncludeCrafts() && ItemCraftToLocation != null && ItemPickupToLocation.TryGetValue(gameItemId, out long craftLocId))
+            if (ArchipelagoClient.IncludeCrafts() && ItemCraftToLocation != null && ItemCraftToLocation.TryGetValue(gameItemId, out long craftLocId))
                 SendCheck(craftLocId);
         }
 

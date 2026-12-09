@@ -102,6 +102,45 @@ namespace OneShot.Archipelago
         }
 
         /// <summary>
+        /// The Library's hunger autorun requires flag 105 ("leaving george room with die").
+        /// Vanilla only sets it when leaving George's room with the Die in the inventory;
+        /// under AP the Die is a randomized item, so the pancake scene should not wait for
+        /// it. Meeting George is enough. Called both from the George interaction itself
+        /// (OptionalChecksPatches) and from Tick for saves that already met her.
+        /// </summary>
+        public static void EnablePancakeHint(OneshotWindow osWindow)
+        {
+            const int LeavingWithDie = 105;
+            const int HungryForPancakes = 74;
+            const int AtePancakes = 76;
+
+            if (osWindow.flagMan.IsFlagSet(LeavingWithDie)) return;
+            if (osWindow.flagMan.IsFlagSet(HungryForPancakes)) return;
+            if (osWindow.flagMan.IsFlagSet(AtePancakes)) return;
+
+            Mod.Context.Logger.Log("Archipelago: met George -> enabling the Library pancake hint (flag 105)");
+            osWindow.flagMan.SetFlag(LeavingWithDie);
+        }
+
+        /// <summary>
+        /// Safety net for saves where George was met before the interaction hook existed:
+        /// any George progress flag enables the Library hint.
+        /// </summary>
+        private static void SyncPancakeHintFlag(OneshotWindow osWindow)
+        {
+            const int GeorgeHasBook = 67;
+            const int GeorgeDoneTranslating = 68;
+            const int ReceivedDieFromGeorge = 364;
+
+            if (!osWindow.flagMan.IsFlagSet(GeorgeHasBook) &&
+                !osWindow.flagMan.IsFlagSet(GeorgeDoneTranslating) &&
+                !osWindow.flagMan.IsFlagSet(ReceivedDieFromGeorge))
+                return;
+
+            EnablePancakeHint(osWindow);
+        }
+
+        /// <summary>
         /// Variable 1 ("g Item") is the item that is currently equipped/selected.
         /// Several events set it right after adding an item, so when the add is blocked
         /// by AP interception the event still equips an item the player does not own
@@ -146,6 +185,10 @@ namespace OneShot.Archipelago
 
             // Kip's card: make the card quest reachable when the card came from AP.
             SyncCardQuestFlag(osWindow);
+
+            // George's Die: re-create the Library exit flag if the Die arrived from AP
+            // after the player already left her room.
+            SyncPancakeHintFlag(osWindow);
 
             // Silver's Amber scene / chess is handled by SilverAmberPatches when the
             // Amber came from AP (the scene itself sets flag 177).
