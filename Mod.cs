@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Reflection;
 using OneShotMG;
@@ -19,6 +20,8 @@ namespace OneShot.Archipelago
     {
         public static ModContext Context = null!;
         public static Game1? Game1Instance { get; private set; }
+        
+        private static readonly ConcurrentQueue<Action> Callbacks = new();
 
         public static OneshotWindow? GetOneshotWindow() => Game1.windowMan?.GetOneshotWindow();
 
@@ -52,6 +55,11 @@ namespace OneShot.Archipelago
                 System.TimeSpan.FromSeconds(30),
                 PeriodicBackup
             );
+            
+            Context.Scheduler.RunEvery(
+                System.TimeSpan.FromMilliseconds(50),
+                RunCallbacks
+            );
         }
 
         private static void PeriodicBackup()
@@ -59,6 +67,19 @@ namespace OneShot.Archipelago
             if (!APSaveManager.IsAPModeActive || APSaveManager.ActiveSaveKey == null)
                 return;
             APSaveManager.BackupAPFiles(APSaveManager.ActiveSaveKey);
+        }
+
+        private static void RunCallbacks()
+        {
+            while (Callbacks.TryDequeue(out var action))
+            {
+                action();
+            }
+        }
+        
+        public static void EnqueueCallback(Action callback)
+        {
+            Callbacks.Enqueue(callback);
         }
 
         private static void OnGameInitialize(Game1InitializeEvent e)
