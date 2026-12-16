@@ -17,11 +17,26 @@ namespace OneShot.Archipelago
         public static bool Connected => Session?.Socket.Connected ?? false;
         public static Dictionary<string, object>? SlotData { get; private set; }
         // Track which logical key items (IDs 700‑704) the player currently owns.
-        public static readonly System.Collections.Generic.HashSet<int> OwnedLogicalKeys = new System.Collections.Generic.HashSet<int>();
+        // Items arrive on the AP network thread while the game thread reads this set
+        // (region/tower gates) and saves clear it, so it is guarded by a lock: a HashSet
+        // resized during a concurrent read can corrupt itself and hang or crash the game.
+        private static readonly System.Collections.Generic.HashSet<int> _ownedLogicalKeys = new System.Collections.Generic.HashSet<int>();
+        private static readonly object _ownedLogicalKeysLock = new object();
 
-        // Tracks how many items we've already applied so we don't re-apply on reconnect
-        private static int _appliedItemCount = 0;
-        private static int _receivedItemIndex = 0;
+        public static void AddOwnedLogicalKey(int keyId)
+        {
+            lock (_ownedLogicalKeysLock) _ownedLogicalKeys.Add(keyId);
+        }
+
+        public static bool HasOwnedLogicalKey(int keyId)
+        {
+            lock (_ownedLogicalKeysLock) return _ownedLogicalKeys.Contains(keyId);
+        }
+
+        public static void ClearOwnedLogicalKeys()
+        {
+            lock (_ownedLogicalKeysLock) _ownedLogicalKeys.Clear();
+        }
 
         private static readonly HashSet<long> CheckedLocations = new();
 
@@ -43,6 +58,17 @@ namespace OneShot.Archipelago
 public static bool IsLocationInSeed(long locationId)
 {
     return Session?.Locations.AllLocations.Contains(locationId) ?? false;
+}
+
+/// <summary>
+/// True if the server already has this location checked for the slot. Used to
+/// avoid re-sending checks that the mod has to grant out of the normal order.
+/// </summary>
+public static bool IsCheckedOnServer(long locationId)
+{
+    var session = Session;
+    if (session == null) return false;
+    return session.Locations.AllLocationsChecked.Contains(locationId);
 }
 
         public static bool Connect(string host, int port, string slotName, string? password = null)
@@ -95,46 +121,36 @@ public static bool IsLocationInSeed(long locationId)
 
         private static void OnItemReceived(ReceivedItemsHelper helper)
         {
-            // Skip items already applied in a previous session
-            if (_receivedItemIndex < _appliedItemCount)
-            {
-                helper.DequeueItem();
-                _receivedItemIndex++;
-                return;
-            }
+            RouteItem(helper.DequeueItem(), announce: true);
+        }
 
-            ItemInfo item = helper.DequeueItem();
-            _receivedItemIndex++;
-
-            // Calculate game item ID — AP item ID minus our base
+        /// <summary>
+        /// Routes one AP item to the game. Every item is processed: the server resends the
+        /// whole item stream on login, re-applying an owned item is a no-op, and items the
+        /// player already used up are filtered by GameStateManager.Tick via ConsumedItems.
+        /// (The old "already applied" counters could desync with ResetItemTracking and
+        /// silently swallow newly received items.)
+        /// </summary>
+        private static void RouteItem(ItemInfo item, bool announce)
+        {
             long gameItemId = item.ItemId - LocationTracker.ITEM_ID_BASE;
-            Mod.Context.Logger.Log(
-                $"Archipelago: Received '{item.ItemName}' AP={item.ItemId} gameId={gameItemId}");
+            if (announce)
+                Mod.Context.Logger.Log($"Archipelago: Received '{item.ItemName}' AP={item.ItemId} gameId={gameItemId}");
 
-            // Traps
-//            if (item.ItemName == "Spooky Popup Trap" || item.ItemName == "Crash Trap")
-//            {
-//                GameStateManager.PendingTraps.Enqueue(item.ItemName);
-//                GameStateManager.PendingChat.Enqueue($"[Trap] {item.ItemName}!");
-//                _appliedItemCount++;
-//                return;
-//            }
-
-            // Logical keys (700-704) — no game action, just notify and track ownership
+            // Logical keys (700-704) - no game action, just track ownership.
             if (gameItemId >= 700 && gameItemId <= 704)
             {
-                GameStateManager.PendingChat.Enqueue($"[Key] Received: {item.ItemName}");
-                // Record owned logical key for region selection
-                OwnedLogicalKeys.Add((int)gameItemId);
-                _appliedItemCount++;
+                AddOwnedLogicalKey((int)gameItemId);
+                if (announce)
+                    GameStateManager.PendingChat.Enqueue($"[Key] Received: {item.ItemName}");
                 return;
             }
 
             // Filler
             if (gameItemId == 900)
             {
-                GameStateManager.PendingChat.Enqueue($"[Filler] Received: {item.ItemName}");
-                _appliedItemCount++;
+                if (announce)
+                    GameStateManager.PendingChat.Enqueue($"[Filler] Received: {item.ItemName}");
                 return;
             }
 
@@ -142,8 +158,8 @@ public static bool IsLocationInSeed(long locationId)
             if (gameItemId >= 1 && gameItemId <= 80)
             {
                 GameStateManager.PendingItems.Enqueue((int)gameItemId);
-                GameStateManager.PendingChat.Enqueue($"[Item] {item.ItemName}");
-                _appliedItemCount++;
+                if (announce)
+                    GameStateManager.PendingChat.Enqueue($"[Item] {item.ItemName}");
                 return;
             }
 
@@ -153,8 +169,8 @@ public static bool IsLocationInSeed(long locationId)
                 (gameItemId >= 461 && gameItemId <= 469))
             {
                 GameStateManager.PendingItems.Enqueue((int)gameItemId);
-                GameStateManager.PendingChat.Enqueue($"[Collectible] {item.ItemName}");
-                _appliedItemCount++;
+                if (announce)
+                    GameStateManager.PendingChat.Enqueue($"[Collectible] {item.ItemName}");
                 return;
             }
 
@@ -162,8 +178,8 @@ public static bool IsLocationInSeed(long locationId)
             if (gameItemId >= 1100 && gameItemId < 1200)
             {
                 GameStateManager.PendingItems.Enqueue((int)gameItemId);
-                GameStateManager.PendingChat.Enqueue($"[Wallpaper] {item.ItemName}");
-                _appliedItemCount++;
+                if (announce)
+                    GameStateManager.PendingChat.Enqueue($"[Wallpaper] {item.ItemName}");
                 return;
             }
 
@@ -171,8 +187,8 @@ public static bool IsLocationInSeed(long locationId)
             if (gameItemId >= 1200 && gameItemId < 1300)
             {
                 GameStateManager.PendingItems.Enqueue((int)gameItemId);
-                GameStateManager.PendingChat.Enqueue($"[Theme] {item.ItemName}");
-                _appliedItemCount++;
+                if (announce)
+                    GameStateManager.PendingChat.Enqueue($"[Theme] {item.ItemName}");
                 return;
             }
 
@@ -180,8 +196,8 @@ public static bool IsLocationInSeed(long locationId)
             if (gameItemId >= 1300 && gameItemId < 1400)
             {
                 GameStateManager.PendingItems.Enqueue((int)gameItemId);
-                GameStateManager.PendingChat.Enqueue($"[Profile] {item.ItemName}");
-                _appliedItemCount++;
+                if (announce)
+                    GameStateManager.PendingChat.Enqueue($"[Profile] {item.ItemName}");
                 return;
             }
 
@@ -189,8 +205,8 @@ public static bool IsLocationInSeed(long locationId)
             if (gameItemId >= 1400 && gameItemId < 1500)
             {
                 GameStateManager.PendingItems.Enqueue((int)gameItemId);
-                GameStateManager.PendingChat.Enqueue($"[Badge] {item.ItemName}");
-                _appliedItemCount++;
+                if (announce)
+                    GameStateManager.PendingChat.Enqueue($"[Badge] {item.ItemName}");
                 return;
             }
 
@@ -198,13 +214,69 @@ public static bool IsLocationInSeed(long locationId)
             if (gameItemId >= 1000 && gameItemId < 1100)
             {
                 GameStateManager.PendingItems.Enqueue((int)gameItemId);
-                GameStateManager.PendingChat.Enqueue($"[File] {item.ItemName}");
-                _appliedItemCount++;
+                if (announce)
+                    GameStateManager.PendingChat.Enqueue($"[File] {item.ItemName}");
                 return;
             }
 
             Mod.Context.Logger.Log(
                 $"Archipelago: Unhandled item '{item.ItemName}' gameId={gameItemId}");
+        }
+
+        /// <summary>
+        /// True if this slot has ever been sent the given game item (1-80). Used to
+        /// re-enable vanilla quest flags whose item may already be used up in-game.
+        /// </summary>
+        public static bool HasReceivedItem(int gameItemId)
+        {
+            var session = Session;
+            if (session == null) return false;
+
+            var received = session.Items.AllItemsReceived;
+            if (received == null) return false;
+
+            long apItemId = LocationTracker.ITEM_ID_BASE + gameItemId;
+            foreach (ItemInfo item in received)
+            {
+                if (item.ItemId == apItemId) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Re-queues every item already received in this slot. Called when a save is
+        /// loaded (or an AP save is activated) so the inventory matches the AP item
+        /// stream. Used-up items are skipped later by GameStateManager.Tick.
+        /// </summary>
+        public static void ResyncReceivedItems()
+        {
+            var session = Session;
+            if (session == null) return;
+
+            var received = session.Items.AllItemsReceived;
+            if (received == null || received.Count == 0)
+            {
+                Mod.Context.Logger.Log("Archipelago: item resync - no received items yet");
+                return;
+            }
+
+            int inventoryCount = 0;
+            foreach (ItemInfo item in received)
+            {
+                long gameItemId = item.ItemId - LocationTracker.ITEM_ID_BASE;
+
+                if (gameItemId >= 700 && gameItemId <= 704)
+                {
+                    AddOwnedLogicalKey((int)gameItemId);
+                }
+                else if (gameItemId >= 1 && gameItemId <= 80)
+                {
+                    GameStateManager.PendingItems.Enqueue((int)gameItemId);
+                    inventoryCount++;
+                }
+            }
+
+            Mod.Context.Logger.Log($"Archipelago: item resync - queued {inventoryCount} inventory items");
         }
 
         private static void OnMessageReceived(APMessageLog message)
@@ -224,15 +296,21 @@ public static bool IsLocationInSeed(long locationId)
             Session!.Locations.CompleteLocationChecks(locationId);
         }
 
+        private static ArchipelagoSession? _goalSentSession;
+
         public static void SendGoalCompletion()
         {
-            if (!Connected) return;
-            Mod.Context.Logger.Log("Archipelago: Sending goal completion!");
-            APClientWindow.AddMessage("[Goal] Completed!");
-            Session!.Socket.SendPacket(new StatusUpdatePacket
+            var session = Session;
+            if (session == null || !session.Socket.Connected || session == _goalSentSession)
+                return;
+
+            session.Socket.SendPacket(new StatusUpdatePacket
             {
                 Status = ArchipelagoClientState.ClientGoal
             });
+            _goalSentSession = session;
+            Mod.Context.Logger.Log("Archipelago: Sent goal completion.");
+            APClientWindow.AddMessage("[Goal] Completed!");
         }
 
         /// <summary>Returns all missing (unchecked) location names sorted alphabetically.</summary>
@@ -257,12 +335,6 @@ public static bool IsLocationInSeed(long locationId)
             Session!.Socket.SendPacket(new SayPacket { Text = message });
         }
 
-        public static void ResetItemTracking()
-        {
-            _appliedItemCount = 0;
-            _receivedItemIndex = 0;
-        }
-
         public static void Disconnect()
         {
             if (Session != null)
@@ -273,6 +345,7 @@ public static bool IsLocationInSeed(long locationId)
                 if (Connected) Session.Socket.DisconnectAsync();
             }
             Session = null;
+            _goalSentSession = null;
             SlotData = null;
         }
 

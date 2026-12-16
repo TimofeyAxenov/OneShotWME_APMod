@@ -60,15 +60,17 @@ namespace OneShot.Archipelago
             return field != null ? (int)field.GetValue(osWindow.tileMapMan) : -1;
         }
 
-        private static void SendCheck(long locationId)
+        internal static void SendCheck(long? locationId, bool requireActiveSeed = false)
         {
-            if (!ArchipelagoClient.Connected) return;
-            if (SentLocations.Contains(locationId)) return;
-            SentLocations.Add(locationId);
-            Mod.Context.Logger.Log($"Archipelago: Sending location check {locationId}");
-            ArchipelagoClient.SendLocationCheck(locationId);
-            APClientWindow.AddMessage($"[Check] Sent location {locationId}");
-            
+            if (locationId is not long id || !ArchipelagoClient.Connected) return;
+            if (requireActiveSeed && (!APSaveManager.IsAPModeActive ||
+                !ArchipelagoClient.IsLocationInSeed(id) || ArchipelagoClient.IsCheckedOnServer(id)))
+                return;
+
+            if (!SentLocations.Add(id)) return;
+            Mod.Context.Logger.Log($"Archipelago: Sending location check {id}");
+            ArchipelagoClient.SendLocationCheck(id);
+            APClientWindow.AddMessage($"[Check] Sent location {id}");
         }
 
         /// <summary>
@@ -90,13 +92,19 @@ namespace OneShot.Archipelago
             if (!ArchipelagoClient.Connected) return;
             if (ArchipelagoClient.ReceivingAPItem) return;
 
-            if (FlagToLocation == null) return;
-            if (FlagToLocation.TryGetValue(flagIndex, out long locId))
+            if (FlagToLocation != null && FlagToLocation.TryGetValue(flagIndex, out long locId))
             {
                 SendCheck(locId);
                 return;
             }
 
+            // Fallback if the player was disconnected when the title appeared.
+            if (flagIndex == FLAG_NORMAL_ENDING)
+                OnNormalEndingReached();
+        }
+
+        internal static void OnNormalEndingReached()
+        {
             var slotData = ArchipelagoClient.SlotData;
             if (slotData == null) return;
 
@@ -112,7 +120,7 @@ namespace OneShot.Archipelago
                     goal = i;
             }
 
-            if (goal == 1 && flagIndex == FLAG_NORMAL_ENDING)
+            if (goal == 1)
                 ArchipelagoClient.SendGoalCompletion();
         }
 
@@ -168,9 +176,27 @@ namespace OneShot.Archipelago
                 SendCheck(craftLocId);
         }
 
+        /// <summary>
+        /// "Kip's Library Card" (location 61) is only granted by Kip's card hand-over
+        /// scene. That scene can be skipped (equipped items) or already used up in
+        /// this save, so this lets the interaction hook grant the check directly when
+        /// the quest state proves Kip owes it.
+        /// </summary>
+        public static void TrySendKipCardCheck()
+        {
+            EnsureInitialized();
+            if (!ArchipelagoClient.Connected) return;
+            if (!APSaveManager.IsAPModeActive) return;
+
+            long locId = LOC_ID_BASE + 61;
+            if (ArchipelagoClient.IsCheckedOnServer(locId)) return;
+
+            SendCheck(locId);
+        }
+
         public static void OnScript(string script)
         {
-                EnsureInitialized();
+            EnsureInitialized();
             if (!ArchipelagoClient.Connected) return;
             // Custom script handling for region selection and teleportation
             if (ScriptToLocation == null) return;

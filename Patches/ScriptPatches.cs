@@ -18,6 +18,9 @@ namespace OneShot.Archipelago.Patches
             typeof(OneshotWindow), typeof(string), typeof(EventRunner), typeof(int))]
         public static bool HandleScript_Prefix(string script)
         {
+            if (TransitionEventPatches.TryHandleCheckScript(script))
+                return false;
+
             if (!APSaveManager.IsAPModeActive)
                 return true;
 
@@ -29,32 +32,18 @@ namespace OneShot.Archipelago.Patches
                 return false;
             }
 
-            if (script == "quit_game_bed" || script == "quit_game_no_save")
-            {
-                var osWindow = GameStateManager.GetWindow();
-                if (osWindow?.tileMapMan != null)
-                {
-                    var mapIdField = osWindow.tileMapMan.GetType().GetField("currentMapId",
-                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
-                    if (mapIdField != null)
-                    {
-                        int mapId = (int)mapIdField.GetValue(osWindow.tileMapMan);
-                    //    if (mapId == 63)
-                    //    {
-                    //        Mod.Context.Logger.Log("Archipelago: Map 63 quit detected — sending leave ending goal");
-                    //        LocationTracker.OnLeaveEnding();
-                    //   }
-                    }
-                }
-            }
-
             return true;
         }
 
         [GamePatch(typeof(ScriptParser), "HandleScript", PatchType.Postfix,
             typeof(OneshotWindow), typeof(string), typeof(EventRunner), typeof(int))]
-        public static void HandleScript_Postfix(string script)
+        public static void HandleScript_Postfix(OneshotWindow oneshotWindow, string script, bool __result)
         {
+            // This script has already saved and closed the in-game OneShot window.
+            if (__result && script == "quit_game_bed" && oneshotWindow.tileMapMan.GetMapID() is (97 or 229) &&
+                oneshotWindow.flagMan.IsFlagSet(190))
+                LocationTracker.SendCheck(TransitionEventPatches.TowerWindowCloseLocation, requireActiveSeed: true);
+
             LocationTracker.OnScript(script);
         }
 

@@ -148,9 +148,8 @@ namespace OneShot.Archipelago.UI
             };
 
             _statusLabel.Text = $"Loading {info.GetDisplayName()}...";
-            ArchipelagoClient.ResetItemTracking();
             LocationTracker.Reset();
-            ArchipelagoClient.OwnedLogicalKeys.Clear();
+            ArchipelagoClient.ClearOwnedLogicalKeys();
             APSaveManager.ActivateAPSave(info, freshStart: true);
 
             // APClientWindow.Initialize();
@@ -215,14 +214,10 @@ namespace OneShot.Archipelago.UI
             if (!ok) { _statusLabel.Text = "Reconnection failed!"; return; }
 
             _statusLabel.Text = $"Loading {info.GetDisplayName()}...";
-            ArchipelagoClient.ResetItemTracking();
             LocationTracker.Reset();
-            ArchipelagoClient.OwnedLogicalKeys.Clear();
+            ArchipelagoClient.ClearOwnedLogicalKeys();
             APSaveManager.ActivateAPSave(info);
 
-            APClientWindow.Initialize();
-            APLocationWindow.Initialize();
-            APHintsWindow.Initialize();
             RegionWindow.Initialize();
 
             RefreshSaveList();

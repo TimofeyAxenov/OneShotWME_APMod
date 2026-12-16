@@ -15,6 +15,12 @@ namespace OneShot.Archipelago
         public static readonly ConcurrentQueue<string> PendingChat  = new ConcurrentQueue<string>();
         public static volatile bool PendingLocationRefresh = false;
 
+        // Set when a save is loaded / an AP save is activated: the next Tick re-queues
+        // every item the slot has received so far (used-up ones are skipped).
+        private static volatile bool PendingItemResync = false;
+
+        public static void RequestItemResync() => PendingItemResync = true;
+
         public static List<long> ReceivedButUnsent = new List<long>();
         public static List<long>? SentButUnreceived = new List<long>();
 
@@ -81,23 +87,83 @@ namespace OneShot.Archipelago
         }
 
         /// <summary>
+        /// Safety net for Kip's card after the player has been let into the library:
+        /// the hand-over scene is gated on 62 ON / 64 OFF and is skipped while Niko's
+        /// card or the Amber is equipped, and it never runs again once 64 is set. If the
+        /// player reaches Kip while the card quest is (or was) active, or after the
+        /// library/George arc (which is only reachable past his card), grant the
+        /// "Kip's Library Card" check so it can never be lost.
+        /// </summary>
+        public static void OnKipInteraction(OneshotWindow osWindow)
+        {
+            const int CardQuestActive = 62;
+            const int KipGaveCard = 64;
+            const int GeorgeHasBook = 67;
+            const int LibrarianPleased = 66;
+            const int GeorgeDoneTranslating = 68;
+            const int ReceivedDieFromGeorge = 364;
+            const int LeavingGeorgeRoom = 105;
+
+            bool questActive = osWindow.flagMan.IsFlagSet(CardQuestActive);
+            bool cardGiven = osWindow.flagMan.IsFlagSet(KipGaveCard);
+            bool metGeorge = osWindow.flagMan.IsFlagSet(GeorgeHasBook)
+                || osWindow.flagMan.IsFlagSet(LibrarianPleased)
+                || osWindow.flagMan.IsFlagSet(GeorgeDoneTranslating)
+                || osWindow.flagMan.IsFlagSet(ReceivedDieFromGeorge)
+                || osWindow.flagMan.IsFlagSet(LeavingGeorgeRoom);
+
+            if (!questActive && !cardGiven && !metGeorge) return;
+
+            LocationTracker.TrySendKipCardCheck();
+        }
+
+        /// <summary>
         /// Kip's library card can arrive from AP before the library bot's "no card"
         /// dialogue has set flag 62 ("card quest active"). Kip's card-giving event
         /// requires 62 ON and 64 OFF, so without this the event is unreachable and
         /// flags 64/70 (and the photo quest) never happen.
-        /// Enable 62 while the player owns the card and Kip has not given it yet (64).
+        /// Enable 62 once the card has reached the player and Kip has not given it
+        /// yet (64 OFF). It must not require the card to be in the inventory *now*:
+        /// the combine recipes consume Kip's card (46) when it is glued to a photo
+        /// (52) or turned into Niko's card (51). Players who use the AP-granted card
+        /// that way before talking to Kip used to lose the "Kip's Library Card"
+        /// check forever, because 62 could never be set and Kip never offered it.
+        /// The same applies once the player has been let into the library: meeting
+        /// George proves they are past Kip's card, so 62 is restored there too.
         /// </summary>
         private static void SyncCardQuestFlag(OneshotWindow osWindow)
         {
             const int KipCard = 46;
+            const int NikoCard = 51;
+            const int GluedCard = 52;
             const int CardQuestActive = 62;
             const int KipGaveCard = 64;
+            const int GeorgeHasBook = 67;
+            const int LibrarianPleased = 66;
+            const int GeorgeDoneTranslating = 68;
+            const int ReceivedDieFromGeorge = 364;
+            const int LeavingGeorgeRoom = 105;
 
-            if (!osWindow.menuMan.ItemMan.HasItem(KipCard)) return;
             if (osWindow.flagMan.IsFlagSet(KipGaveCard)) return;
             if (osWindow.flagMan.IsFlagSet(CardQuestActive)) return;
 
-            Mod.Context.Logger.Log("Archipelago: Kip's card owned -> enabling card quest (flag 62)");
+            var items = osWindow.menuMan.ItemMan;
+            bool metGeorge = osWindow.flagMan.IsFlagSet(GeorgeHasBook)
+                || osWindow.flagMan.IsFlagSet(LibrarianPleased)
+                || osWindow.flagMan.IsFlagSet(GeorgeDoneTranslating)
+                || osWindow.flagMan.IsFlagSet(ReceivedDieFromGeorge)
+                || osWindow.flagMan.IsFlagSet(LeavingGeorgeRoom);
+
+            bool cardReachedPlayer = metGeorge
+                || items.HasItem(KipCard)
+                || items.HasItem(GluedCard)
+                || items.HasItem(NikoCard)
+                || ConsumedItems.Contains(KipCard)
+                || ArchipelagoClient.HasReceivedItem(KipCard);
+
+            if (!cardReachedPlayer) return;
+
+            Mod.Context.Logger.Log("Archipelago: Kip's card reached the player -> enabling card quest (flag 62)");
             osWindow.flagMan.SetFlag(CardQuestActive);
         }
 
@@ -196,6 +262,14 @@ namespace OneShot.Archipelago
             // Don't leave an intercepted (not owned) item in the equipped slot.
             ClearUnownedEquippedItem(osWindow);
 
+            // Re-queue everything the slot has received (save load / AP save activation).
+            // Waits until the AP session is connected.
+            if (PendingItemResync && ArchipelagoClient.Connected)
+            {
+                PendingItemResync = false;
+                ArchipelagoClient.ResyncReceivedItems();
+            }
+
             // Give items
             while (PendingItems.TryDequeue(out int itemId))
             {
@@ -225,10 +299,21 @@ namespace OneShot.Archipelago
                 if (itemId >= 1 && itemId <= 78 && itemId != 2)
                 {
                         if (itemId == 45) {
-                                int PhotoIdIndex = random.Next(PhotoIds.Count);
-                                var PhotoId = PhotoIds[PhotoIdIndex];
-                                osWindow.menuMan.ItemMan.AddItem(PhotoId);
-                                PhotoIds.RemoveAt(PhotoIdIndex);
+                                // "Photo of Niko" hands out one random photo. The server
+                                // replays every item on each resync, so only give photos
+                                // the player does not own yet; when the album is full
+                                // there is nothing left to hand out (and the old code used
+                                // to index an empty list, crashing every single Tick).
+                                var itemMan = osWindow.menuMan.ItemMan;
+                                var available = PhotoIds.FindAll(p => !itemMan.HasItem(p));
+                                if (available.Count > 0) {
+                                        var PhotoId = available[random.Next(available.Count)];
+                                        itemMan.AddItem(PhotoId);
+                                        PhotoIds.Remove(PhotoId);
+                                }
+                                else {
+                                        Mod.Context.Logger.Log("Archipelago: item 45 (Photo of Niko) - all photos already owned, skipping");
+                                }
                         }
                         else {
                                 osWindow.menuMan.ItemMan.AddItem(itemId);

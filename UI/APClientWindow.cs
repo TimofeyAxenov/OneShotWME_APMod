@@ -15,8 +15,17 @@ namespace OneShot.Archipelago.UI
         // Chat history is shared by all instances: the game/WML recreate mod windows
         // from scratch when the desktop shortcut is used, so an instance-owned log
         // would be lost (and messages delivered while the window is closed too).
-        private static readonly List<string> _lines = new List<string>();
+        //
+        // It is a fixed-size ring buffer rather than a List: the history must never be
+        // able to grow (a game crash was caused by the backing array growing past the
+        // .NET 2 GB array limit while the server flooded item-send messages), and it is
+        // touched from the network thread as well, so every access is locked.
+        private static readonly object _sync = new object();
+        private static readonly string[] _lines = new string[MAX_MSGS];
+        private static int _lineStart;   // index of the oldest line
+        private static int _lineCount;
         private static int _historyRevision;
+        private static bool _chatErrorLogged;
 
         private const int W        = 340;
         private const int H        = 260;
@@ -44,8 +53,27 @@ namespace OneShot.Archipelago.UI
 
         public static void AddMessage(string message)
         {
-            Mod.Context.Logger.Log($"[AP] {message}");
-            AppendWrapped(message);   // keep the line even if no window is open
+            try
+            {
+                Mod.Context.Logger.Log($"[AP] {message}");
+                AppendWrapped(message);   // keep the line even if no window is open
+            }
+            catch (System.Exception ex)
+            {
+                // Chat is cosmetic. This used to be an unguarded list append that could
+                // throw (e.g. OutOfMemoryException) inside a game event script - in
+                // practice while sending a location check - and take the game down with
+                // it. A chat failure must never crash the game.
+                try
+                {
+                    if (!_chatErrorLogged)
+                    {
+                        _chatErrorLogged = true;
+                        Mod.Context.Logger.Log($"[AP ERROR] chat append failed: {ex.GetType().Name}: {ex.Message}");
+                    }
+                }
+                catch { }
+            }
         }
 
         public APClientWindow()
@@ -76,7 +104,7 @@ namespace OneShot.Archipelago.UI
             y += 22;
             AddControl(new Button("Send", new Vec2(PAD, y), OnSend));
 
-            _scroll = System.Math.Max(0, _lines.Count - VISIBLE);
+            _scroll = System.Math.Max(0, HistoryCount - VISIBLE);
             RedrawRows();
             _shownRevision = _historyRevision;
         }
@@ -95,7 +123,7 @@ namespace OneShot.Archipelago.UI
             if (_shownRevision != _historyRevision)
             {
                 _shownRevision = _historyRevision;
-                _scroll = System.Math.Max(0, _lines.Count - VISIBLE);
+                _scroll = System.Math.Max(0, HistoryCount - VISIBLE);
                 RedrawRows();
             }
         }
@@ -107,7 +135,7 @@ namespace OneShot.Archipelago.UI
 
         private void OnScrollDown()
         {
-            int max = System.Math.Max(0, _lines.Count - VISIBLE);
+            int max = System.Math.Max(0, HistoryCount - VISIBLE);
             if (_scroll < max) { _scroll++; RedrawRows(); }
         }
 
@@ -121,28 +149,61 @@ namespace OneShot.Archipelago.UI
 
         private static void AppendWrapped(string msg)
         {
-            while (msg.Length > MAX_LINE)
+            if (string.IsNullOrEmpty(msg)) return;
+
+            // Cut absurdly long single messages first: wrapping happens before the
+            // buffer rotates, so one giant message could otherwise flood a whole call.
+            const int MAX_MESSAGE = MAX_LINE * MAX_MSGS;
+            if (msg.Length > MAX_MESSAGE)
+                msg = msg.Substring(0, MAX_MESSAGE) + "...";
+
+            lock (_sync)
             {
-                int cut = msg.LastIndexOf(' ', MAX_LINE);
-                if (cut <= 0) cut = MAX_LINE;
-                _lines.Add(msg.Substring(0, cut));
-                msg = "  " + msg.Substring(cut).TrimStart();
+                while (msg.Length > MAX_LINE)
+                {
+                    int cut = msg.LastIndexOf(' ', MAX_LINE);
+                    if (cut <= 0) cut = MAX_LINE;
+                    PushLine(msg.Substring(0, cut));
+                    msg = "  " + msg.Substring(cut).TrimStart();
+                }
+                PushLine(msg);
+                _historyRevision++;
             }
-            _lines.Add(msg);
+        }
 
-            while (_lines.Count > MAX_MSGS)
-                _lines.RemoveAt(0);
+        // Caller must hold _sync.
+        private static void PushLine(string line)
+        {
+            if (_lineCount < MAX_MSGS)
+            {
+                _lines[(_lineStart + _lineCount) % MAX_MSGS] = line;
+                _lineCount++;
+            }
+            else
+            {
+                _lines[_lineStart] = line;
+                _lineStart = (_lineStart + 1) % MAX_MSGS;
+            }
+        }
 
-            _historyRevision++;
+        private static int HistoryCount
+        {
+            get { lock (_sync) return _lineCount; }
+        }
+
+        private static string LineAt(int index)
+        {
+            lock (_sync)
+            {
+                if (index < 0 || index >= _lineCount) return "";
+                return _lines[(_lineStart + index) % MAX_MSGS];
+            }
         }
 
         private void RedrawRows()
         {
             for (int i = 0; i < VISIBLE; i++)
-            {
-                int lineIdx = _scroll + i;
-                _rowLabels[i].Text = lineIdx < _lines.Count ? _lines[lineIdx] : "";
-            }
+                _rowLabels[i].Text = LineAt(_scroll + i);
         }
     }
 }

@@ -36,7 +36,7 @@ namespace OneShot.Archipelago.Patches
             if (!RefugeMaps.Contains(destMapId))
                 return true;
 
-            if (ArchipelagoClient.Connected && ArchipelagoClient.OwnedLogicalKeys.Contains(RegionWindow.KEY_REFUGE))
+            if (ArchipelagoClient.Connected && ArchipelagoClient.HasOwnedLogicalKey(RegionWindow.KEY_REFUGE))
                 return true;
 
             Mod.Context.Logger.Log($"Archipelago: Blocked transfer to Refuge (map {destMapId}) — player lacks Refuge Key, redirecting to home");
@@ -49,145 +49,139 @@ namespace OneShot.Archipelago.Patches
         }
     }
 
-    public static class RowbotPatches
+    public static class TransitionEventPatches
     {
-        // EventCommandCode enum values (all public int fields on EventCommand)
-        private const int CodeShowText = 101;        // 0x65  ShowText
-        private const int CodeExit     = 115;        // 0x73  ExitEventProcessing
+        private static readonly long? LightbulbDoorLocation = LocationTracker.LOC_ID_BASE + 6;
+        private static readonly long? RowbotAmberLocation = LocationTracker.LOC_ID_BASE + 20;
+        private static readonly long? GlenScrollLocation = LocationTracker.LOC_ID_BASE + 36;
+        internal static readonly long? TowerWindowCloseLocation = LocationTracker.LOC_ID_BASE + 75;
 
-        // The marker dialogue after which we cut the departure short.
-        private const string CutMarker = "SETTING COURSE";
+        private static readonly string[] LightbulbDoorDialogue =
+        {
+            "@ed [Behind the door there is a note.]",
+            "@ed [Niko takes it.]",
+            "@ed [It disappears from Niko's hands.]"
+        };
+        private static readonly string[] RowbotAmberDialogue =
+        {
+            "@rowbot [WAIT. THE LAKE'S WATER IS UNSTABLE. WE CANNOT DEPART.]",
+            "@niko_speak Um... How am I going to get to the Tower then?",
+            "@rowbot [HERE. TAKE THESE COORDINATES. \\p WILL KNOW WHAT TO DO.]",
+            "@niko_speak \\p... He gave me a piece of paper but it disappeared before I could read what's on it.",
+            "@niko_speak I hope you do know what to do."
+        };
+        private static readonly string[] GlenScrollDialogue =
+        {
+            "@green_gatekeeper [Hold On. I Am Getting A Call From The Refuge]",
+            "@green_gatekeeper [I Am Afraid Further Passage Is Unavailable]",
+            "@niko_speak Then... How do I get to the Tower?",
+            "@green_gatekeeper [Since You Are With \\p, You Are Allowed To Use These Coordinates]",
+            "@green_gatekeeper [Please Utilize Them For Your Pilgrimage]",
+            "@niko_speak \\p... He gave me a note but it disappeared.",
+            "@niko_speak I hope you know what to do."
+        };
 
-        // First line we insert; also used to detect an already-rewritten page.
-        private const string ReplacementStart = "@rowbot WAIT. THE LAKE'S WATER IS UNSTABLE. WE CANNOT DEPART.";
+        private const string DoorCheckScript = "ap_check_lightbulb_door";
+        private const string RowbotCheckScript = "ap_check_rowbot_amber";
+        private const string ScrollCheckScript = "ap_check_glen_scroll";
+        private static readonly FieldInfo? EntityListField = AccessTools.Field(typeof(Entity), "<list>k__BackingField");
 
         [GamePatch(typeof(TileMapManager), "StartEvent", PatchType.Prefix, typeof(Entity), typeof(bool))]
-        public static bool Prefix(Entity triggeringEntity)
+        public static void Prefix(TileMapManager __instance, Entity triggeringEntity, bool parallelProcess,
+            out EventCommand[]? __state)
         {
-            if (!APSaveManager.IsAPModeActive)
-                return true;
-
-            var osWindow = GameStateManager.GetWindow();
-            if (osWindow == null) return true;
-
-            if (GetCurrentMapId(osWindow) != 19)   // Docks
-                return true;
-
-            if (triggeringEntity == null)
-                return true;
-
-            var list = triggeringEntity.list;
-            if (list == null || list.Length == 0)
-                return true;
-
-            // Only run for the rowbot's scripted page (contains our marker).
-            int cutIndex = FindMarkerIndex(list);
-            if (cutIndex < 0)
-                return true;
-
-            // Already rewritten (replacement inserted on a previous interaction).
-            if (HasReplacement(list))
-                return true;
-
-            // Keep the marker's own indentation so the branch structure stays intact.
-            int indent = list[cutIndex].indent;
-
-            var replacement = new[]
-            {
-                NewText(ReplacementStart, indent),
-                NewText("@niko_speak Um... How am I going to get to the Tower then?", indent),
-                NewText("@rowbot PERHAPS OUR GOD COULD FIND A DIFFERENT WAY?", indent),
-                NewExit(indent),
-            };
-
-            // Insert the replacement instead of truncating the page. Everything after
-            // the marker must stay in the list: the Else/BranchEnd commands closing the
-            // enclosing conditionals live there, and EventRunner.conditionalBranchNavigation
-            // has no bounds check, so removing them crashes the game with
-            // IndexOutOfRangeException as soon as one of those conditions is false.
-            var rebuilt = list.Take(cutIndex + 1)
-                              .Concat(replacement)
-                              .Concat(list.Skip(cutIndex + 1))
-                              .ToArray();
-
-            SetEntityList(triggeringEntity, rebuilt);
-
-            return true; // let StartEvent build the runner from the new list
-        }
-
-        // ---- helpers ----
-
-        private static int FindMarkerIndex(EventCommand[] list)
-        {
-            for (int i = 0; i < list.Length; i++)
-            {
-                if (list[i].code == CodeShowText &&
-                    list[i].parameters != null &&
-                    list[i].parameters.Length > 0 &&
-                    list[i].parameters[0] != null &&
-                    list[i].parameters[0].Contains(CutMarker))
-                {
-                    return i;
-                }
-            }
-            return -1;
-        }
-
-        private static bool HasReplacement(EventCommand[] list)
-        {
-            for (int i = 0; i < list.Length; i++)
-            {
-                if (list[i].code == CodeShowText &&
-                    list[i].parameters != null &&
-                    list[i].parameters.Length > 0 &&
-                    list[i].parameters[0] == ReplacementStart)
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        private static EventCommand NewText(string text, int indent)
-        {
-            return new EventCommand
-            {
-                code = CodeShowText,
-                indent = indent,
-                parameters = new[] { text },
-            };
-        }
-
-        private static EventCommand NewExit(int indent)
-        {
-            return new EventCommand
-            {
-                code = CodeExit,
-                indent = indent,
-                parameters = new string[0],
-            };
-        }
-
-        private static int GetCurrentMapId(OneshotWindow osWindow)
-        {
-            var field = osWindow.tileMapMan.GetType().GetField("currentMapId",
-                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-            if (field == null) return -1;
-            return (int)field.GetValue(osWindow.tileMapMan);
-        }
-
-        // Entity.list has a public getter but a PRIVATE setter — set the backing field via reflection.
-        private static void SetEntityList(Entity entity, EventCommand[] list)
-        {
-            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-            var field = typeof(Entity).GetField("<list>k__BackingField", flags)
-                ?? typeof(Entity).GetField("list", flags);
-            if (field == null)
-            {
-                Mod.Context.Logger.Log("Archipelago: Could not find Entity list backing field.");
+            __state = null;
+            if (!APSaveManager.IsAPModeActive || parallelProcess || EntityListField == null ||
+                triggeringEntity?.list == null)
                 return;
+
+            int mapId = __instance.GetMapID();
+            if (mapId != 4 && mapId != 19 && mapId != 44)
+                return;
+
+            int eventId = triggeringEntity.GetID();
+            int page = triggeringEntity.GetCurrentPageNumber();
+            var commands = new List<EventCommand>(triggeringEntity.list);
+            int index;
+            switch (mapId)
+            {
+                case 4 when eventId == 4 && page == 2: // Livingroom door, successful Lightbulb branch.
+                    index = commands.FindIndex(command => Matches(command, EventRunner.EventCommandCode.TransferPlayer,
+                        "0", "13", "16", "16", "6", "1"));
+                    if (index < 0) return;
+                    int doorIndent = commands[index].indent;
+                    // The cutscene has already erased picture 1; remove the white overlay.
+                    commands.Insert(index++, Command(EventRunner.EventCommandCode.ErasePicture, doorIndent, "2"));
+                    index = InsertDialogue(commands, index, doorIndent, DoorCheckScript, LightbulbDoorDialogue);
+                    commands.Insert(index++, Command(EventRunner.EventCommandCode.ControlVariables, doorIndent,
+                        "4", "4", "0", "0", "0"));
+                    commands.Insert(index, Command(EventRunner.EventCommandCode.ExitEventProcessing, doorIndent));
+                    break;
+
+                case 19 when eventId == 6 && page == 0: // Rowbot's departure branch, after he accepts the Amber.
+                    index = commands.FindIndex(command => Matches(command, EventRunner.EventCommandCode.ShowText,
+                        "@rowbot [SETTING COURSE...]"));
+                    if (index < 0) return;
+                    int rowbotIndent = commands[index].indent;
+                    index = InsertDialogue(commands, index + 1, rowbotIndent, RowbotCheckScript, RowbotAmberDialogue);
+                    commands.Insert(index, Command(EventRunner.EventCommandCode.ExitEventProcessing, rowbotIndent));
+                    break;
+
+                case 44 when eventId == 5 && page == 0: // Glen Gate, after "name signed" is set.
+                    index = commands.FindIndex(command => Matches(command, EventRunner.EventCommandCode.ControlSwitches,
+                        "19", "19", "0"));
+                    if (index < 0) return;
+                    InsertDialogue(commands, index + 1, commands[index].indent, ScrollCheckScript, GlenScrollDialogue);
+                    break;
+
+                default:
+                    return;
             }
-            field.SetValue(entity, list);
+
+            // Keep the original branch delimiters. StartEvent captures this array in its
+            // runner; restore the entity's vanilla list for future interactions.
+            __state = triggeringEntity.list;
+            EntityListField.SetValue(triggeringEntity, commands.ToArray());
         }
+
+        [GamePatch(typeof(TileMapManager), "StartEvent", PatchType.Postfix, typeof(Entity), typeof(bool))]
+        public static void Postfix(Entity triggeringEntity, EventCommand[]? __state)
+        {
+            if (__state != null)
+                EntityListField!.SetValue(triggeringEntity, __state);
+        }
+
+        internal static bool TryHandleCheckScript(string script)
+        {
+            switch (script)
+            {
+                case DoorCheckScript:
+                    LocationTracker.SendCheck(LightbulbDoorLocation, requireActiveSeed: true);
+                    return true;
+                case RowbotCheckScript:
+                    LocationTracker.SendCheck(RowbotAmberLocation, requireActiveSeed: true);
+                    return true;
+                case ScrollCheckScript:
+                    LocationTracker.SendCheck(GlenScrollLocation, requireActiveSeed: true);
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static int InsertDialogue(List<EventCommand> commands, int index, int indent,
+            string checkScript, string[] dialogue)
+        {
+            commands.Insert(index++, Command(EventRunner.EventCommandCode.Script, indent, checkScript));
+            foreach (string line in dialogue)
+                commands.Insert(index++, Command(EventRunner.EventCommandCode.ShowText, indent, line));
+            return index;
+        }
+
+        private static bool Matches(EventCommand command, EventRunner.EventCommandCode code, params string[] parameters)
+            => command.code == (int)code && command.parameters.SequenceEqual(parameters);
+
+        private static EventCommand Command(EventRunner.EventCommandCode code, int indent, params string[] parameters)
+            => new EventCommand { code = (int)code, indent = indent, parameters = parameters };
     }
 }

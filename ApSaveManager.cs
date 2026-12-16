@@ -128,6 +128,9 @@ namespace OneShot.Archipelago
 
             GameStateManager.LoadConsumedItems(info.ConsumedItems);
 
+            // Re-apply everything the slot has received once the new game is ready.
+            GameStateManager.RequestItemResync();
+
             RestartEntireSystem();
         }
 
@@ -184,6 +187,8 @@ namespace OneShot.Archipelago
             {
                 ActiveSaveKey = key;
                 GameStateManager.LoadConsumedItems(resumed.ConsumedItems);
+                // The AP session connects later; Tick will resync once it is online.
+                GameStateManager.RequestItemResync();
                 Mod.Context.Logger.Log($"Archipelago: Resumed active session {key}");
             }
             else

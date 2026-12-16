@@ -101,7 +101,7 @@ namespace OneShot.Archipelago.UI
                 private static bool HasKey(int keyId)
                 {
                         return ArchipelagoClient.Connected
-                                && ArchipelagoClient.OwnedLogicalKeys.Contains(keyId);
+                                && ArchipelagoClient.HasOwnedLogicalKey(keyId);
                 }
 
                 private static void TeleportToRegion(int keyId, string regionName, int mapId, int tileX, int tileY)
@@ -112,7 +112,7 @@ namespace OneShot.Archipelago.UI
                                 if (osWindow == null) return;
                                 osWindow.ShowModalWindow(
                                         ModalWindow.ModalType.Info,
-                                        $"Teleportation to {regionName} is impossible.\nYou do not have the required key.",
+                                        $"{regionName} coordinates were not found.\nTeleportation is impossible.",
                                         null, playModalNoise: true);
                                 return;
                         }

@@ -28,7 +28,10 @@ namespace OneShot.Archipelago.Patches
         private const int RamMap = 29;      // Glen, ram peninsula quest check
         private const int MagpieMap = 37;   // Magpie's tradepost
         private const int GeorgeMap = 51;   // GeorgeRoom
+        private const int LobbyMap = 237;   // Library lobby (George also stands here)
         private const string GeorgeEventName = "npc_george";
+        private const int KipMap = 113;     // Kip's house
+        private const string KipEventName = "kip";
 
         private const int CodeShowText = 101;
         private const int CodeShowChoices = 102;
@@ -61,11 +64,23 @@ namespace OneShot.Archipelago.Patches
             int mapId = GetCurrentMapId(osWindow);
 
             // Meeting George is enough for the Library pancake hint; the vanilla trigger
-            // additionally requires the Die at the room exit.
-            if (mapId == GeorgeMap)
+            // additionally requires the Die at the GeorgeRoom exit. George stands both in
+            // her room (map 51) and in the Library lobby (map 237).
+            if (mapId == GeorgeMap || mapId == LobbyMap)
             {
-                if (triggeringEntity != null && triggeringEntity.GetName() == GeorgeEventName)
+                if (triggeringEntity != null &&
+                    triggeringEntity.GetName().StartsWith(GeorgeEventName))
                     GameStateManager.EnablePancakeHint(osWindow);
+                return true;
+            }
+
+            // Kip's card check must survive the card being used up or Kip's card scene
+            // being skipped; talking to Kip is the vanilla source of the check.
+            if (mapId == KipMap)
+            {
+                if (triggeringEntity != null &&
+                    triggeringEntity.GetName().StartsWith(KipEventName))
+                    GameStateManager.OnKipInteraction(osWindow);
                 return true;
             }
 
