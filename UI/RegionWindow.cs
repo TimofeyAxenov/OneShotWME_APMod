@@ -50,6 +50,16 @@ namespace OneShot.Archipelago.UI
 
                 private void GoHome()
                 {
+                        if (!HasLightbulb())
+                        {
+                                var osWindow = GameStateManager.GetWindow();
+                                if (osWindow == null) return;
+                                osWindow.ShowModalWindow(
+                                        ModalWindow.ModalType.Info,
+                                        "You cannot leave yet.\nThe Lightbulb is needed to power the teleportation system.",
+                                        null, playModalNoise: true);
+                                return;
+                        }
                         TeleportToMap(4, 21, 10, "Home");
                 }
 
