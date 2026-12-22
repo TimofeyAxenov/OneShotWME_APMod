@@ -35,11 +35,16 @@ namespace OneShot.Archipelago
         public const int FLAG_NORMAL_ENDING   = 147;
         public const int FLAG_LEAVE_ENDING    = 153;
         public const int FLAG_SOLSTICE_ENDING = 160;
+        internal const long LamplighterProfileLocation = LOC_ID_BASE + 414;
+        internal const long WeirdFilmLocation = LOC_ID_BASE + 55;
 
         private static readonly System.Collections.Generic.HashSet<long> SentLocations =
             new System.Collections.Generic.HashSet<long>();
 
         public static void Reset() => SentLocations.Clear();
+
+        internal static bool WasCheckSent(long locationId)
+            => SentLocations.Contains(locationId) || ArchipelagoClient.IsCheckedOnServer(locationId);
 
         // Items that can be re-obtained later in the story. Their location check must
         // only fire at the original pickup spot, not on later re-pickups.
@@ -402,7 +407,7 @@ private static void EnsureInitialized()
             { 440, LOC_ID_BASE + 412 }, { 441, LOC_ID_BASE + 412 }, { 442, LOC_ID_BASE + 412 },
             { 443, LOC_ID_BASE + 412 }, { 444, LOC_ID_BASE + 412 }, { 445, LOC_ID_BASE + 412 },
             { 434, LOC_ID_BASE + 413 }, // prof: ling
-            { 437, LOC_ID_BASE + 414 }, // prof: lamplighter
+            { 437, LamplighterProfileLocation }, // prof: lamplighter
             // Themes (read-only proxies)
             { 461, LOC_ID_BASE + 500 }, { 462, LOC_ID_BASE + 501 }, { 463, LOC_ID_BASE + 502 },
             { 464, LOC_ID_BASE + 503 }, { 465, LOC_ID_BASE + 504 }, { 466, LOC_ID_BASE + 505 },
@@ -472,7 +477,7 @@ private static void EnsureInitialized()
             { "george5",     LOC_ID_BASE + 412 },
             { "george6",     LOC_ID_BASE + 412 },
             { "ling",        LOC_ID_BASE + 413 },
-            { "lamplighter", LOC_ID_BASE + 414 },
+            { "lamplighter", LamplighterProfileLocation },
         };
     BadgeToLocation = new Dictionary<string, long> {
             { "CHAOTIC_EVIL",      LOC_ID_BASE + 600 },
@@ -547,7 +552,7 @@ private static void EnsureInitialized()
             { 36, LOC_ID_BASE + 52 }, // Magnets
             { 37, LOC_ID_BASE + 54 }, // Metal Can
             { 38, LOC_ID_BASE + 50 }, // Scissors
-            { 39, LOC_ID_BASE + 55 }, // Weird Film
+            { 39, WeirdFilmLocation },
             { 40, LOC_ID_BASE + 56 }, // Concave Lens
             { 41, LOC_ID_BASE + 57 }, // Convex Lens
             { 42, LOC_ID_BASE + 58 }, // Thin Lens

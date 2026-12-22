@@ -81,10 +81,20 @@ namespace OneShot.Archipelago.Patches
             "@niko_speak I hope you know what to do."
         };
 
+        private static readonly string[] LamplighterCardDialogue =
+        {
+            "@niko_speak \\p, maybe we should catch up to that Lamplighter before we go in...",
+        };
+        private static readonly string[] LamplighterStairDialogue =
+        {
+            "@niko_speal \\p, I really think we should catch up to the Lamplighter before he leaves.",
+        };
+
         private const string DoorCheckScript = "ap_check_lightbulb_door";
         private const string RowbotCheckScript = "ap_check_rowbot_amber";
         private const string ScrollCheckScript = "ap_check_glen_scroll";
         private static readonly FieldInfo? EntityListField = AccessTools.Field(typeof(Entity), "<list>k__BackingField");
+        private static readonly FieldInfo? EntityEventDataField = AccessTools.Field(typeof(Entity), "eventData");
 
         [GamePatch(typeof(TileMapManager), "StartEvent", PatchType.Prefix, typeof(Entity), typeof(bool))]
         public static void Prefix(TileMapManager __instance, Entity triggeringEntity, bool parallelProcess,
@@ -96,7 +106,7 @@ namespace OneShot.Archipelago.Patches
                 return;
 
             int mapId = __instance.GetMapID();
-            if (mapId != 4 && mapId != 19 && mapId != 44)
+            if (mapId != 4 && mapId != 19 && mapId != 44 && mapId != 72 && mapId != 119)
                 return;
 
             int eventId = triggeringEntity.GetID();
@@ -132,6 +142,61 @@ namespace OneShot.Archipelago.Patches
                         "19", "19", "0"));
                     if (index < 0) return;
                     InsertDialogue(commands, index + 1, commands[index].indent, ScrollCheckScript, GlenScrollDialogue);
+                    break;
+
+                case 72 when eventId == 21 && page == 1: // Library front desk.
+                    if (!IsLamplighterProfilePending()) return;
+
+                    index = commands.FindIndex(command => Matches(command, EventRunner.EventCommandCode.ControlSwitches,
+                        "66", "66", "0"));
+                    if (index < 0) return;
+                    InsertText(commands, index + 1, commands[index].indent, LamplighterCardDialogue);
+
+                    // This is the first "totally me" line, in the already-accepted card branch.
+                    index = commands.FindIndex(command => Matches(command, EventRunner.EventCommandCode.ShowText,
+                        "@niko Yup, that's... totally me."));
+                    if (index >= 0)
+                        InsertText(commands, index + 1, commands[index].indent, LamplighterCardDialogue);
+                    break;
+
+                case 72 when eventId >= 2 && eventId <= 4 && page == 0: // Stairs to George.
+                    if (!IsLamplighterProfilePending()) return;
+
+                    if (commands.Count == 0 || commands[0].code != (int)EventRunner.EventCommandCode.TransferPlayer)
+                        return;
+                    commands[0] = Command(EventRunner.EventCommandCode.SetMoveRoute, 0, "-1", "0");
+                    commands[0].move_route = new MoveRoute
+                    {
+                        skippable = true,
+                        list = new[]
+                        {
+                            new MoveCommand { code = (int)Entity.MoveCommandCode.MoveDown, parameters = new string[0] },
+                            new MoveCommand { code = (int)Entity.MoveCommandCode.End, parameters = new string[0] },
+                        },
+                    };
+                    commands.Insert(1, Command(EventRunner.EventCommandCode.WaitForMoveCompletion, 0));
+                    InsertText(commands, 2, 0, LamplighterStairDialogue);
+                    break;
+
+                case 119 when eventId == 5: // Stairwell PC.
+                    if (!ArchipelagoClient.IsLocationInSeed(LocationTracker.WeirdFilmLocation) ||
+                        LocationTracker.WasCheckSent(LocationTracker.WeirdFilmLocation))
+                        return;
+
+                    // Reuse the original offer even if the screen is off or self-switch B
+                    // sent the PC to its hint branch. Leave the saved flags and pages intact.
+                    if (EntityEventDataField?.GetValue(triggeringEntity) is not Event pc ||
+                        pc.pages.Length == 0)
+                        return;
+
+                    commands = new List<EventCommand>(pc.pages[0].list);
+                    index = commands.FindIndex(command =>
+                        Matches(command, EventRunner.EventCommandCode.ConditionalBranch, "2", "B", "0"));
+                    if (index < 0) return;
+
+                    // "Variable 1 != variable 1" is always false, so take the offer's Else.
+                    commands[index] = Command(EventRunner.EventCommandCode.ConditionalBranch,
+                        commands[index].indent, "1", "1", "1", "1", "5");
                     break;
 
                 default:
@@ -173,9 +238,24 @@ namespace OneShot.Archipelago.Patches
             string checkScript, string[] dialogue)
         {
             commands.Insert(index++, Command(EventRunner.EventCommandCode.Script, indent, checkScript));
+            return InsertText(commands, index, indent, dialogue);
+        }
+
+        private static int InsertText(List<EventCommand> commands, int index, int indent, string[] dialogue)
+        {
             foreach (string line in dialogue)
                 commands.Insert(index++, Command(EventRunner.EventCommandCode.ShowText, indent, line));
             return index;
+        }
+
+        private static bool IsLamplighterProfilePending()
+        {
+            // After translation, the Vendor Street NPC no longer starts the conversation.
+            // Don't trap older saves that have already progressed that far.
+            var window = GameStateManager.GetWindow();
+            return window != null && !window.flagMan.IsFlagSet(68) &&
+                ArchipelagoClient.IsLocationInSeed(LocationTracker.LamplighterProfileLocation) &&
+                !LocationTracker.WasCheckSent(LocationTracker.LamplighterProfileLocation);
         }
 
         private static bool Matches(EventCommand command, EventRunner.EventCommandCode code, params string[] parameters)
